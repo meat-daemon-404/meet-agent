@@ -148,3 +148,50 @@ def test_multi_turn_action_item_owner_backfill_and_question_resolution():
     assert resolved_q is not None
     assert resolved_q.resolved is True
     assert "48kHz" in (resolved_q.resolution or "")
+
+
+def test_invalid_decision_fields_remain_tentative():
+    decision = {"summary": "周五发布", "decided_by": "陈经理", "confidence": "0.75", "evidence_quote": "最终确认周五发布"}
+    for bad in ("NaN", "Infinity", -1, 1.2, True, None, 10**400, {}):
+        mem = MemoryGraph()
+        counts = apply_memory_ops(mem, {"decisions": [{**decision, "confidence": bad}]}, min_decision_confidence=0.0)
+        assert counts["downgraded"] == 1
+        assert not mem.decisions
+        assert mem.ideas[0].status == "needs_confirmation"
+    for fields in ({"decided_by": ["张三"]}, {"evidence_quote": {"text": "最终确认周五发布"}}):
+        mem = MemoryGraph()
+        apply_memory_ops(mem, {"decisions": [{**decision, **fields}]})
+        assert not mem.decisions and mem.ideas[0].status == "needs_confirmation"
+    mem = MemoryGraph()
+    apply_memory_ops(mem, {"decisions": [{**decision, "summary": None}]})
+    assert not mem.decisions and not mem.ideas
+    apply_memory_ops(mem, {"decisions": [decision]}, min_decision_confidence=float("nan"))
+    assert not mem.decisions
+    mem = MemoryGraph()
+    apply_memory_ops(mem, {"decisions": [decision]})
+    assert mem.decisions[0].confidence == 0.75
+
+
+def test_repeated_promotion_preserves_decision_id_and_first_confirmation():
+    mem = MemoryGraph()
+    apply_memory_ops(mem, {"ideas": [{"content": "周五发布"}]})
+    idea_id = mem.ideas[0].id
+    first = promote_idea_to_decision(mem, idea_id, decided_by="陈经理")
+    retry = promote_idea_to_decision(mem, idea_id, decided_by="另一人")
+    assert first is not None and retry is first
+    assert len(mem.decisions) == 1 and retry.decided_by == "陈经理"
+
+
+def test_promote_existing_automatic_decision_without_duplicate():
+    mem = MemoryGraph()
+    apply_memory_ops(mem, {
+        "ideas": [{"content": "周五 发布"}],
+        "decisions": [{"summary": "周五发布", "decided_by": "陈经理", "confidence": 0.9, "evidence_quote": "最终确认周五发布"}],
+    })
+    original_id = mem.decisions[0].id
+    result = promote_idea_to_decision(mem, mem.ideas[0].id, decided_by="李主管")
+    assert len(mem.decisions) == 1
+    assert result is not None and result.id == original_id
+    assert result.confirmed_by_human and result.confidence == 1.0
+    assert result.evidence_quote == "最终确认周五发布" and result.decided_by == "陈经理"
+    assert mem.ideas[0].status == "adopted"

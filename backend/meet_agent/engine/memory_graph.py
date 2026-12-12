@@ -18,6 +18,11 @@ def _norm(text: str) -> str:
     return "".join(text.lower().split())
 
 
+def _decision_text(value: Any) -> str:
+    # Do not turn missing or structured fields into evidence via str(None), str({}), etc.
+    return value.strip() if isinstance(value, str) else ""
+
+
 def apply_memory_ops(
     memory: MemoryGraph,
     ops: dict[str, Any],
@@ -85,23 +90,28 @@ def apply_memory_ops(
     for raw in ops.get("decisions") or []:
         if not isinstance(raw, dict):
             continue
-        summary = str(raw.get("summary", "")).strip()
+        summary = _decision_text(raw.get("summary"))
         if not summary or _norm(summary) in existing_decisions:
             continue
 
-        evidence = str(raw.get("evidence_quote") or "").strip()
-        decided_by = str(raw.get("decided_by") or "").strip()
+        evidence = _decision_text(raw.get("evidence_quote"))
+        decided_by = _decision_text(raw.get("decided_by"))
+        score = raw.get("confidence")
         try:
-            confidence = float(raw.get("confidence", 0.0))
-        except (TypeError, ValueError):
-            confidence = 0.0
+            confidence = -1.0 if isinstance(score, bool) else float(score)
+        except (TypeError, ValueError, OverflowError):
+            confidence = -1.0
 
         reasons: list[str] = []
         if len(evidence) < 4:
             reasons.append("缺少明确拍板原话依据")
         if not decided_by or decided_by.lower() in UNASSIGNED_OWNERS:
             reasons.append("缺少明确拍板人")
-        if confidence < min_decision_confidence:
+        if not 0.0 <= confidence <= 1.0:
+            reasons.append("缺少有效共识置信度（需为 0 到 1 的数值）")
+        elif not 0.0 <= min_decision_confidence <= 1.0:
+            reasons.append("共识置信度阈值无效")
+        elif confidence < min_decision_confidence:
             reasons.append(f"共识置信度偏低({confidence:.0%} < {min_decision_confidence:.0%})")
 
         if reasons:
@@ -124,7 +134,7 @@ def apply_memory_ops(
                     summary=summary,
                     decided_by=decided_by,
                     evidence_quote=evidence,
-                    confidence=min(1.0, max(0.0, confidence)),
+                    confidence=confidence,
                 )
             )
             existing_decisions.add(_norm(summary))
@@ -188,6 +198,13 @@ def promote_idea_to_decision(memory: MemoryGraph, idea_id: str, decided_by: str 
     if not target:
         return None
     target.status = "adopted"
+    # A retry or a previously auto-recorded decision must keep the same identity.
+    for existing in memory.decisions:
+        if _norm(existing.summary) == _norm(target.content):
+            if not existing.confirmed_by_human:
+                existing.confirmed_by_human = True
+                existing.confidence = 1.0
+            return existing
     decision = DecisionItem(
         summary=target.content,
         decided_by=decided_by or target.proposer,
