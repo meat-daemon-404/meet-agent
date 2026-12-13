@@ -49,6 +49,7 @@ export function App() {
   const [session, setSession] = useState<MeetingSession | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
+  const [joinPending, setJoinPending] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
 
   // Left column state
@@ -206,9 +207,14 @@ export function App() {
   }, [activeArtifact?.id, activeArtifact?.version]);
 
   const handleJoin = async (payload: JoinSessionPayload) => {
-    const joined = await api.joinSession(payload);
-    setSession(joined);
-    setTileTick((n) => n + 1);
+    setJoinPending(true);
+    try {
+      const joined = await api.joinSession(payload);
+      setSession(joined);
+      setTileTick((n) => n + 1);
+    } finally {
+      setJoinPending(false);
+    }
   };
 
   const handleQuickDemo = async () => {
@@ -299,10 +305,10 @@ export function App() {
           </button>
           {!isActive ? (
             <>
-              <button type="button" className="btn" onClick={handleQuickDemo}>
+              <button type="button" className="btn" disabled={joinPending} onClick={handleQuickDemo}>
                 <Sparkles size={14} /> 一键模拟评审会
               </button>
-              <button type="button" className="btn primary" onClick={() => setJoinOpen(true)}>
+              <button type="button" className="btn primary" disabled={joinPending} onClick={() => setJoinOpen(true)}>
                 <Video size={14} /> 加入腾讯会议
               </button>
             </>
@@ -370,10 +376,10 @@ export function App() {
             同时通过<strong>决策护栏</strong>严格分离“讨论想法”与“明确拍板”，并在会中协同生成 Markdown 文档与 Mermaid 架构白板。
           </p>
           <div style={{ display: 'flex', gap: 12, marginTop: 4 }}>
-            <button type="button" className="btn primary" style={{ padding: '10px 20px', fontSize: 14 }} onClick={() => setJoinOpen(true)}>
+            <button type="button" className="btn primary" style={{ padding: '10px 20px', fontSize: 14 }} disabled={joinPending} onClick={() => setJoinOpen(true)}>
               <Video size={16} /> 接入 Antigravity 加入腾讯会议
             </button>
-            <button type="button" className="btn" style={{ padding: '10px 20px', fontSize: 14 }} onClick={handleQuickDemo}>
+            <button type="button" className="btn" style={{ padding: '10px 20px', fontSize: 14 }} disabled={joinPending} onClick={handleQuickDemo}>
               <Sparkles size={16} /> 一键运行中文评审会全流程演示
             </button>
           </div>
@@ -880,15 +886,16 @@ export function App() {
         </main>
       )}
 
-      <JoinDialog
-        open={joinOpen}
-        onClose={() => setJoinOpen(false)}
-        onSubmit={handleJoin}
-        agents={env?.discovered_agents ?? []}
-        tmInstalled={env?.tencent_meeting_installed ?? false}
-      />
+      {joinOpen && (
+        <JoinDialog
+          onClose={() => setJoinOpen(false)}
+          onJoin={handleJoin}
+          loading={joinPending}
+          agents={env?.discovered_agents ?? []}
+        />
+      )}
 
-      <McpDialog open={mcpOpen} onClose={() => setMcpOpen(false)} />
+      {mcpOpen && <McpDialog onClose={() => setMcpOpen(false)} env={env} />}
     </div>
   );
 }
