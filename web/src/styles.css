@@ -245,9 +245,27 @@ dialog.app-dialog::backdrop {
 }
 
 @media (max-width: 1180px) {
-  .workspace-grid {
-    grid-template-columns: 1fr;
+  .app-shell:has(.workspace-grid) {
     overflow-y: auto;
+  }
+
+  .app-shell:has(.workspace-grid) :is(.topbar, .topbar-actions) {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .workspace-grid {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace-grid > .panel {
+    max-height: clamp(26rem, 72vh, 44rem);
+  }
+
+  .topbar-center .chip {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 

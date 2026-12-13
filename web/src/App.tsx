@@ -205,7 +205,9 @@ export function App() {
   }, [session]);
 
   useEffect(() => {
-    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // Follow the feed without dragging a stacked workspace away from the reader's panel.
+    const feed = transcriptEndRef.current?.parentElement;
+    feed?.scrollTo({ top: feed.scrollHeight, behavior: 'smooth' });
   }, [session?.transcript.length, session?.chat_history.length]);
 
   const activeArtifact =
