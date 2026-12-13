@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   Activity,
   Bot,
@@ -61,6 +61,8 @@ export function App() {
   // Right column state
   const [rightTab, setRightTab] = useState<'artifacts' | 'trace'>('artifacts');
   const [selectedArtId, setSelectedArtId] = useState<string | null>(null);
+  const contentFieldId = useId();
+  const mermaidFieldId = useId();
   const [editContent, setEditContent] = useState('');
   const [editMermaid, setEditMermaid] = useState('');
   const [speakDraft, setSpeakDraft] = useState('');
@@ -828,8 +830,9 @@ export function App() {
                           )}
 
                           <div>
-                            <label className="field-label">实时协同正文（团队成员可边开会边修订）</label>
+                            <label htmlFor={contentFieldId} className="field-label">实时协同正文（团队成员可边开会边修订）</label>
                             <textarea
+                              id={contentFieldId}
                               className="textarea"
                               rows={6}
                               value={editContent}
@@ -839,8 +842,9 @@ export function App() {
 
                           {activeArtifact.kind === 'whiteboard' && (
                             <div>
-                              <label className="field-label">Mermaid 白板源码（修改后实时重绘）</label>
+                              <label htmlFor={mermaidFieldId} className="field-label">Mermaid 白板源码（修改后实时重绘）</label>
                               <textarea
+                                id={mermaidFieldId}
                                 className="textarea"
                                 rows={4}
                                 style={{ fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12 }}
