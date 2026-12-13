@@ -55,6 +55,7 @@ export const api = {
     }),
   upsertArtifact: (payload: {
     artifact_id?: string;
+    expected_version?: number;
     kind: 'doc' | 'whiteboard';
     title: string;
     content: string;

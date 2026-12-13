@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bot,
@@ -44,6 +44,14 @@ function fmtTime(iso: string): string {
   }
 }
 
+type ArtifactDraft = {
+  version: number;
+  content: string;
+  mermaid: string;
+  saving?: boolean;
+  error?: string;
+};
+
 export function App() {
   const [env, setEnv] = useState<EnvironmentReport | null>(null);
   const [session, setSession] = useState<MeetingSession | null>(null);
@@ -63,8 +71,8 @@ export function App() {
   const [selectedArtId, setSelectedArtId] = useState<string | null>(null);
   const contentFieldId = useId();
   const mermaidFieldId = useId();
-  const [editContent, setEditContent] = useState('');
-  const [editMermaid, setEditMermaid] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, ArtifactDraft | undefined>>({});
+  const editingRef = useRef(false);
   const [speakDraft, setSpeakDraft] = useState('');
   const [tileTick, setTileTick] = useState(0);
   const [editingOwnerId, setEditingOwnerId] = useState<string | null>(null);
@@ -127,12 +135,14 @@ export function App() {
               if (!prev) return prev;
               const exists = prev.artifacts.some((a) => a.id === art.id);
               const nextArts = exists
-                ? prev.artifacts.map((a) => (a.id === art.id ? art : a))
+                ? prev.artifacts.map((a) => (a.id === art.id && a.version < art.version ? art : a))
                 : [...prev.artifacts, art];
               return { ...prev, artifacts: nextArts };
             });
-            setSelectedArtId(art.id);
-            setRightTab('artifacts');
+            if (!editingRef.current) {
+              setSelectedArtId(art.id);
+              setRightTab('artifacts');
+            }
             setTileTick((n) => n + 1);
           } else if (msg.type === 'agent_trace') {
             setSession((prev) =>
@@ -201,12 +211,31 @@ export function App() {
   const activeArtifact =
     session?.artifacts.find((a) => a.id === selectedArtId) ?? session?.artifacts[session.artifacts.length - 1] ?? null;
 
+  const draft = activeArtifact && drafts[activeArtifact.id];
+  const editContent = draft?.content ?? activeArtifact?.content ?? '';
+  const editMermaid = draft?.mermaid ?? activeArtifact?.mermaid ?? '';
+  const conflict = draft && !draft.saving && draft.version !== activeArtifact?.version;
+
   useEffect(() => {
-    if (activeArtifact) {
-      setEditContent(activeArtifact.content);
-      setEditMermaid(activeArtifact.mermaid ?? '');
-    }
-  }, [activeArtifact?.id, activeArtifact?.version]);
+    setDrafts({});
+  }, [session?.id]);
+
+  useLayoutEffect(() => {
+    // Let clean editors follow broadcasts, but never interrupt typing.
+    editingRef.current = !!draft;
+  }, [draft]);
+
+  const editArtifact = (content: string, mermaid: string) => {
+    if (!activeArtifact || draft?.saving) return;
+    const { id, version } = activeArtifact;
+    // The initial selection follows the last item until the user starts editing.
+    setSelectedArtId(id);
+    const clean = content === activeArtifact.content && mermaid === (activeArtifact.mermaid ?? '');
+    setDrafts((prev) => ({
+      ...prev,
+      [id]: clean ? undefined : { version: draft?.version ?? version, content, mermaid },
+    }));
+  };
 
   const handleJoin = async (payload: JoinSessionPayload) => {
     setJoinPending(true);
@@ -256,15 +285,35 @@ export function App() {
   };
 
   const handleSaveArtifact = async () => {
-    if (!activeArtifact) return;
-    await api.upsertArtifact({
-      artifact_id: activeArtifact.id,
-      kind: activeArtifact.kind,
-      title: activeArtifact.title,
-      content: editContent,
-      mermaid: activeArtifact.kind === 'whiteboard' ? editMermaid : null,
-      updated_by: '参会人协同编辑',
-    });
+    if (!session || !activeArtifact || draft?.saving || conflict) return;
+    const { id, version, kind, title } = activeArtifact;
+    setSelectedArtId(id);
+    const pending = { version, content: editContent, mermaid: editMermaid, saving: true };
+    setDrafts((prev) => ({ ...prev, [id]: pending }));
+    try {
+      const saved = await api.upsertArtifact({
+        artifact_id: id,
+        expected_version: version,
+        kind,
+        title,
+        content: editContent,
+        mermaid: kind === 'whiteboard' ? editMermaid : null,
+        updated_by: '参会人协同编辑',
+      });
+      // The HTTP response and the matching broadcast can arrive in either order.
+      setSession((prev) => {
+        if (!prev || prev.id !== session.id) return prev;
+        const artifacts = prev.artifacts.map((art) => (art.id === id && art.version < saved.version ? saved : art));
+        return { ...prev, artifacts };
+      });
+      setDrafts((prev) => prev[id] === pending ? { ...prev, [id]: undefined } : prev);
+    } catch {
+      const error = '保存失败，草稿已保留。请重试，或先复制草稿再刷新核对最新版本。';
+      setDrafts((prev) => {
+        if (prev[id] !== pending) return prev;
+        return { ...prev, [id]: { ...pending, saving: false, error } };
+      });
+    }
   };
 
   const pendingPerms = session?.permissions.filter((p) => p.status === 'pending') ?? [];
@@ -804,6 +853,7 @@ export function App() {
                             onClick={() => setSelectedArtId(art.id)}
                           >
                             {art.kind === 'whiteboard' ? '🧩' : '📄'} {art.title} (v{art.version})
+                            {drafts[art.id] && (drafts[art.id]?.saving ? ' · 保存中' : ' · 未保存')}
                           </button>
                         ))}
                       </div>
@@ -836,7 +886,8 @@ export function App() {
                               className="textarea"
                               rows={6}
                               value={editContent}
-                              onChange={(e) => setEditContent(e.target.value)}
+                              readOnly={draft?.saving}
+                              onChange={(e) => editArtifact(e.target.value, editMermaid)}
                             />
                           </div>
 
@@ -849,13 +900,34 @@ export function App() {
                                 rows={4}
                                 style={{ fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12 }}
                                 value={editMermaid}
-                                onChange={(e) => setEditMermaid(e.target.value)}
+                                readOnly={draft?.saving}
+                                onChange={(e) => editArtifact(editContent, e.target.value)}
                               />
                             </div>
                           )}
 
+                          {conflict ? (
+                            <div role="alert" style={{ fontSize: 12, color: '#fcd34d' }}>
+                              已有新版本。当前显示的是你的草稿，请先复制需要保留的内容。
+                              <button
+                                type="button"
+                                className="btn sm"
+                                onClick={() => setDrafts((prev) => ({ ...prev, [activeArtifact.id]: undefined }))}
+                              >
+                                放弃草稿，载入最新版
+                              </button>
+                            </div>
+                          ) : draft?.error && (
+                            <div role="alert" style={{ fontSize: 12, color: '#fda4af' }}>{draft.error}</div>
+                          )}
+
                           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                            <button type="button" className="btn primary sm" onClick={() => void handleSaveArtifact()}>
+                            <button
+                              type="button"
+                              className="btn primary sm"
+                              disabled={draft?.saving || !!conflict}
+                              onClick={() => void handleSaveArtifact()}
+                            >
                               保存协同编辑并广播
                             </button>
                           </div>

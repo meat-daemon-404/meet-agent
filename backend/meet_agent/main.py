@@ -42,6 +42,7 @@ class PermissionDecisionPayload(BaseModel):
 
 class ArtifactPayload(BaseModel):
     artifact_id: str | None = None
+    expected_version: int | None = None
     kind: str = "doc"
     title: str
     content: str = ""
@@ -245,6 +246,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/api/session/artifacts")
     async def upsert_artifact(payload: ArtifactPayload):
+        # An editor may have missed a broadcast. Never fall back to a same-title
+        # artifact when the caller is updating a specific revision.
+        if payload.expected_version is not None:
+            session = orchestrator.session
+            artifacts = session.artifacts if session else []
+            current = next((a for a in artifacts if a.id == payload.artifact_id), None)
+            if current is None or current.version != payload.expected_version:
+                raise HTTPException(status_code=409, detail="协同产物已变更，请核对最新版本。")
         try:
             art = await orchestrator.upsert_artifact_external(
                 kind=payload.kind,
