@@ -556,7 +556,7 @@ class MeetingOrchestrator:
         *,
         kind: str,
         title: str,
-        content: str,
+        content: str | None,
         mermaid: str | None = None,
         sticky_notes: list[dict[str, Any]] | None = None,
         updated_by: str = "Human / External Agent",
