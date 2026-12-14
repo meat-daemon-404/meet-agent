@@ -57,6 +57,7 @@ export function App() {
   const [session, setSession] = useState<MeetingSession | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
+  const [demoFailure, setDemoFailure] = useState<{ sessionId?: string } | null>(null);
   const [joinPending, setJoinPending] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
 
@@ -238,6 +239,7 @@ export function App() {
   };
 
   const handleJoin = async (payload: JoinSessionPayload) => {
+    setDemoFailure(null);
     setJoinPending(true);
     try {
       const joined = await api.joinSession(payload);
@@ -248,8 +250,9 @@ export function App() {
     }
   };
 
-  const handleQuickDemo = async () => {
-    const joined = await api.joinSession({
+  const handleQuickDemo = () => {
+    // Use the same pending state as the join form so both demo buttons lock together.
+    void handleJoin({
       meeting_code: 'DEMO-888-999',
       meeting_title: '腾讯会议 AI 参会者架构评审会（模拟）',
       display_name: 'Antigravity · AI参会助手',
@@ -259,9 +262,7 @@ export function App() {
       enable_virtual_cam: true,
       enable_tts: true,
       send_join_notice: true,
-    });
-    setSession(joined);
-    setTileTick((n) => n + 1);
+    }).catch(() => setDemoFailure({ sessionId: session?.id }));
   };
 
   const handleSendInput = async (e: React.FormEvent) => {
@@ -387,6 +388,7 @@ export function App() {
 
       {/* Local Environment & Agent CLI Auto-Discovery Ribbon */}
       <div className="env-ribbon" aria-live="polite">
+        {joinPending && !joinOpen && !isActive && <span className="chip" role="status">正在入会…</span>}
         <span className={`chip ${wsConnected ? 'ok' : 'warn'}`}>
           <Activity size={12} /> {wsConnected ? 'Daemon 实时已连' : '正在连接 Daemon...'}
         </span>
@@ -414,6 +416,12 @@ export function App() {
           </>
         )}
       </div>
+
+      {!joinOpen && !isActive && demoFailure && demoFailure.sessionId === session?.id && (
+        <div className="join-error" role="alert">
+          未能确认模拟评审会是否启动。请先核对会议状态，再手动重试。
+        </div>
+      )}
 
       {/* Main Content */}
       {!session ? (
