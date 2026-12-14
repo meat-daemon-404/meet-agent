@@ -29,6 +29,7 @@ import { api } from './api';
 import { JoinDialog } from './components/JoinDialog';
 import { McpDialog } from './components/McpDialog';
 import { MermaidView } from './components/MermaidView';
+import { useDeliveryDrafts } from './components/useDeliveryDrafts';
 import type {
   Artifact,
   EnvironmentReport,
@@ -77,6 +78,8 @@ export function App() {
   const [tileTick, setTileTick] = useState(0);
   const [editingOwnerId, setEditingOwnerId] = useState<string | null>(null);
   const [ownerDraft, setOwnerDraft] = useState('');
+  const inputDelivery = useDeliveryDrafts(session?.id, '发送');
+  const speechDelivery = useDeliveryDrafts(session?.id, '播报');
 
   const transcriptEndRef = useRef<HTMLDivElement>(null);
 
@@ -264,12 +267,12 @@ export function App() {
     setTileTick((n) => n + 1);
   };
 
-  const handleSendInput = async (e: React.FormEvent) => {
+  const handleSendInput = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputText.trim() || !session) return;
-    const txt = inputText.trim();
+    const source = `${inputMode === 'chat' ? '聊天' : '语音'} · ${speaker}`;
     setInputText('');
-    await api.injectInput(inputMode, speaker, txt);
+    void inputDelivery.send(source, inputText, () => api.injectInput(inputMode, speaker, inputText.trim()));
   };
 
   const handleExport = async () => {
@@ -585,6 +588,7 @@ export function App() {
                   <Send size={14} />
                 </button>
               </form>
+              {inputDelivery.notice}
             </div>
           </section>
 
@@ -815,7 +819,7 @@ export function App() {
                     if (!speakDraft.trim()) return;
                     const s = speakDraft.trim();
                     setSpeakDraft('');
-                    void api.speak(s);
+                    void speechDelivery.send('语音播报', speakDraft, () => api.speak(s));
                   }}
                   style={{ display: 'flex', gap: 6 }}
                 >
@@ -830,6 +834,7 @@ export function App() {
                     <Volume2 size={14} /> 播报
                   </button>
                 </form>
+                {speechDelivery.notice}
               </div>
 
               {/* Artifacts Studio or Agent Brain Trace */}
