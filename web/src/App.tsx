@@ -139,7 +139,9 @@ export function App() {
                 : [...prev.artifacts, art];
               return { ...prev, artifacts: nextArts };
             });
-            if (!editingRef.current) {
+            // A collaborator can publish between focusing a clean field and the first keystroke.
+            const focusedId = document.activeElement?.id;
+            if (!editingRef.current && focusedId !== contentFieldId && focusedId !== mermaidFieldId) {
               setSelectedArtId(art.id);
               setRightTab('artifacts');
             }
@@ -221,14 +223,13 @@ export function App() {
   }, [session?.id]);
 
   useLayoutEffect(() => {
-    // Let clean editors follow broadcasts, but never interrupt typing.
+    // Keep protecting unsaved drafts even after the editor loses focus.
     editingRef.current = !!draft;
   }, [draft]);
 
   const editArtifact = (content: string, mermaid: string) => {
     if (!activeArtifact || draft?.saving) return;
     const { id, version } = activeArtifact;
-    // The initial selection follows the last item until the user starts editing.
     setSelectedArtId(id);
     const clean = content === activeArtifact.content && mermaid === (activeArtifact.mermaid ?? '');
     setDrafts((prev) => ({
@@ -859,7 +860,10 @@ export function App() {
                       </div>
 
                       {activeArtifact && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div
+                          key={`${session.id}:${activeArtifact.id}`}
+                          style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+                        >
                           <div style={{ fontSize: 12, color: '#94a3b8' }}>
                             更新者：{activeArtifact.updated_by} · {fmtTime(activeArtifact.updated_at)}
                           </div>
@@ -883,6 +887,7 @@ export function App() {
                             <label htmlFor={contentFieldId} className="field-label">实时协同正文（团队成员可边开会边修订）</label>
                             <textarea
                               id={contentFieldId}
+                              onFocus={() => setSelectedArtId(activeArtifact.id)}
                               className="textarea"
                               rows={6}
                               value={editContent}
@@ -896,6 +901,7 @@ export function App() {
                               <label htmlFor={mermaidFieldId} className="field-label">Mermaid 白板源码（修改后实时重绘）</label>
                               <textarea
                                 id={mermaidFieldId}
+                                onFocus={() => setSelectedArtId(activeArtifact.id)}
                                 className="textarea"
                                 rows={4}
                                 style={{ fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 12 }}
