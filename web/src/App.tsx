@@ -60,6 +60,19 @@ export function App() {
   const [joinPending, setJoinPending] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
 
+  const isActive = session && (session.status === 'in_meeting' || session.status === 'paused');
+  const [exportState, setExportState] = useState<'idle' | 'pending' | 'failed'>('idle');
+  const exportRequest = useRef<AbortController | null>(null);
+
+  // Only the current meeting can receive a file or a retry notice.
+  useLayoutEffect(() => {
+    setExportState('idle');
+    return () => {
+      exportRequest.current?.abort();
+      exportRequest.current = null;
+    };
+  }, [session?.id, isActive]);
+
   // Left column state
   const [leftTab, setLeftTab] = useState<'transcript' | 'chat'>('transcript');
   const [inputMode, setInputMode] = useState<'audio' | 'chat'>('audio');
@@ -273,15 +286,34 @@ export function App() {
   };
 
   const handleExport = async () => {
-    if (!session) return;
-    const md = await api.exportMarkdown(session.id);
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${session.meeting_title || session.id}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    if (!session || exportRequest.current) return;
+    const request = new AbortController();
+    exportRequest.current = request;
+    setExportState('pending');
+    const timeout = window.setTimeout(() => {
+      if (exportRequest.current !== request) return;
+      exportRequest.current = null;
+      request.abort();
+      setExportState('failed');
+    }, 30_000);
+    let url: string | undefined;
+    try {
+      const md = await api.exportMarkdown(session.id, request.signal);
+      if (exportRequest.current !== request) return;
+      const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+      url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${session.meeting_title || session.id}.md`;
+      a.click();
+      setExportState('idle');
+    } catch {
+      if (exportRequest.current === request) setExportState('failed');
+    } finally {
+      window.clearTimeout(timeout);
+      if (exportRequest.current === request) exportRequest.current = null;
+      if (url) URL.revokeObjectURL(url);
+    }
   };
 
   const handleSaveArtifact = async () => {
@@ -317,7 +349,6 @@ export function App() {
   };
 
   const pendingPerms = session?.permissions.filter((p) => p.status === 'pending') ?? [];
-  const isActive = session && (session.status === 'in_meeting' || session.status === 'paused');
 
   return (
     <div className="app-shell">
@@ -374,8 +405,16 @@ export function App() {
                   <Play size={14} /> 恢复记录
                 </button>
               )}
-              <button type="button" className="btn" onClick={() => void handleExport()}>
-                <Download size={14} /> 导出纪要包
+              <button
+                type="button"
+                className={exportState === 'failed' ? 'btn danger' : 'btn'}
+                aria-live="polite"
+                aria-busy={exportState === 'pending'}
+                aria-disabled={exportState === 'pending'}
+                onClick={() => void handleExport()}
+              >
+                <Download size={14} />
+                {exportState === 'pending' ? '正在导出…' : exportState === 'failed' ? '导出失败，重试' : '导出纪要包'}
               </button>
               <button type="button" className="btn danger" onClick={() => void api.leaveSession()}>
                 <LogOut size={14} /> 退出会议

@@ -71,9 +71,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ approved }),
     }),
-  exportMarkdown: async (sessionId: string): Promise<string> => {
-    const res = await fetch(`/api/sessions/${sessionId}/export`);
-    if (!res.ok) throw new Error(`Export failed (${res.status})`);
-    return res.text();
+  exportMarkdown: async (sessionId: string, signal?: AbortSignal): Promise<string> => {
+    const res = await fetch(`/api/sessions/${sessionId}/export`, { signal });
+    if (res.status !== 200) throw new Error(`Export failed (${res.status})`);
+    const type = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    if (type !== 'text/plain' && type !== 'text/markdown') throw new Error('Unexpected export type');
+    // SessionStore starts every minutes package with the meeting heading.
+    const md = await res.text();
+    if (!md.startsWith('# ')) throw new Error('Missing meeting heading');
+    return md;
   },
 };
