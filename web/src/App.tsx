@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bot,
@@ -44,6 +44,18 @@ function fmtTime(iso: string): string {
   }
 }
 
+// A partial status frame cannot seed a workspace or replace a usable snapshot.
+function isSessionSnapshot(data: unknown): data is MeetingSession {
+  const s = data as Partial<MeetingSession> | null;
+  return (
+    typeof s?.id === 'string' && s.id.length > 0 &&
+    typeof s.meeting_code === 'string' && typeof s.meeting_title === 'string' &&
+    typeof s.status === 'string' && typeof s.visual_state === 'string' &&
+    [s.transcript, s.chat_history, s.artifacts, s.permissions, s.agent_traces,
+      s.memory?.decisions, s.memory?.ideas, s.memory?.action_items, s.memory?.open_questions].every(Array.isArray)
+  );
+}
+
 type ArtifactDraft = {
   version: number;
   content: string;
@@ -80,21 +92,16 @@ export function App() {
 
   const transcriptEndRef = useRef<HTMLDivElement>(null);
 
-  const loadInitial = useCallback(async () => {
-    try {
-      const [envData, active] = await Promise.all([api.getEnvironment(), api.getActiveSession()]);
-      setEnv(envData);
-      if (active.active && active.session) {
-        setSession(active.session);
-      }
-    } catch {
-      // Backend might still be booting
-    }
-  }, []);
-
   useEffect(() => {
-    void loadInitial();
-  }, [loadInitial]);
+    // Apply each result as it arrives. Environment discovery can be slow or unavailable.
+    void Promise.allSettled([
+      api.getEnvironment().then(setEnv),
+      api.getActiveSession().then(({ active, session: initial }) => {
+        // HTTP only seeds an empty workspace; a live snapshot or join may already have won.
+        if (active && isSessionSnapshot(initial)) setSession((current) => current ?? initial);
+      }),
+    ]);
+  }, []);
 
   // WebSocket live event stream
   useEffect(() => {
@@ -115,8 +122,8 @@ export function App() {
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(ev.data) as { type: string; data: unknown };
-          if (msg.type === 'session_snapshot') {
-            setSession(msg.data as MeetingSession);
+          if (msg.type === 'session_snapshot' && isSessionSnapshot(msg.data)) {
+            setSession(msg.data);
             setTileTick((n) => n + 1);
           } else if (msg.type === 'transcript') {
             setSession((prev) =>
