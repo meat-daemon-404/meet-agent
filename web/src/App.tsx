@@ -26,6 +26,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { api } from './api';
+import { ActionOwner } from './components/ActionOwner';
 import { JoinDialog } from './components/JoinDialog';
 import { McpDialog } from './components/McpDialog';
 import { MermaidView } from './components/MermaidView';
@@ -236,6 +237,11 @@ export function App() {
       [id]: clean ? undefined : { version: draft?.version ?? version, content, mermaid },
     }));
   };
+
+  useLayoutEffect(() => {
+    setEditingOwnerId(null);
+    setOwnerDraft('');
+  }, [session?.id]);
 
   const handleJoin = async (payload: JoinSessionPayload) => {
     setJoinPending(true);
@@ -688,40 +694,15 @@ export function App() {
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                        {editingOwnerId === act.id ? (
-                          <form
-                            onSubmit={(e) => {
-                              e.preventDefault();
-                              void api.updateAction(act.id, { owner: ownerDraft });
-                              setEditingOwnerId(null);
-                            }}
-                            style={{ display: 'inline-flex', gap: 6 }}
-                          >
-                            <input
-                              className="input"
-                              style={{ width: 110, padding: '3px 7px', fontSize: 12 }}
-                              value={ownerDraft}
-                              onChange={(e) => setOwnerDraft(e.target.value)}
-                              placeholder="输入责任人"
-                              autoFocus
-                            />
-                            <button type="submit" className="btn sm primary">
-                              保存
-                            </button>
-                          </form>
-                        ) : (
-                          <button
-                            type="button"
-                            className={`chip ${act.needs_owner ? 'warn' : 'violet'}`}
-                            style={{ cursor: 'pointer' }}
-                            onClick={() => {
-                              setEditingOwnerId(act.id);
-                              setOwnerDraft(act.needs_owner ? '' : act.owner);
-                            }}
-                          >
-                            {act.needs_owner ? '⚠️ 待认领（点击指派）' : `责任人：${act.owner}`}
-                          </button>
-                        )}
+                        <ActionOwner
+                          key={session.id}
+                          action={act}
+                          draft={editingOwnerId === act.id ? ownerDraft : null}
+                          onDraft={(value) => {
+                            setEditingOwnerId(value === null ? null : act.id);
+                            setOwnerDraft(value ?? '');
+                          }}
+                        />
                         {act.due_date && <span className="chip">截止：{act.due_date}</span>}
                       </div>
                     </div>
