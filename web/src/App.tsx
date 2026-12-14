@@ -52,6 +52,8 @@ type ArtifactDraft = {
   error?: string;
 };
 
+const defaultSpeaker = '张架构';
+
 export function App() {
   const [env, setEnv] = useState<EnvironmentReport | null>(null);
   const [session, setSession] = useState<MeetingSession | null>(null);
@@ -63,7 +65,7 @@ export function App() {
   // Left column state
   const [leftTab, setLeftTab] = useState<'transcript' | 'chat'>('transcript');
   const [inputMode, setInputMode] = useState<'audio' | 'chat'>('audio');
-  const [speaker, setSpeaker] = useState('张架构');
+  const [speaker, setSpeaker] = useState(defaultSpeaker);
   const [inputText, setInputText] = useState('');
 
   // Right column state
@@ -170,8 +172,10 @@ export function App() {
               subtitle: string;
               active_speaker: string | null;
             };
+            // Status frames have no meeting ID. Only a full snapshot can replace
+            // a finished meeting; don't re-enable its drafts while waiting.
             setSession((prev) =>
-              prev
+              prev && prev.status !== 'ended' && prev.status !== 'error'
                 ? {
                     ...prev,
                     status: st.status,
@@ -216,7 +220,13 @@ export function App() {
   const editMermaid = draft?.mermaid ?? activeArtifact?.mermaid ?? '';
   const conflict = draft && !draft.saving && draft.version !== activeArtifact?.version;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // Both composers target the current meeting. Reset before the first paint
+    // of a new session, not on pause, reconnect or same-session snapshots.
+    setInputMode('audio');
+    setSpeaker(defaultSpeaker);
+    setInputText('');
+    setSpeakDraft('');
     setDrafts({});
   }, [session?.id]);
 
@@ -556,7 +566,7 @@ export function App() {
                   </button>
                 )}
               </div>
-              <form onSubmit={handleSendInput} style={{ display: 'flex', gap: 6 }}>
+              <form key={session.id} onSubmit={handleSendInput} style={{ display: 'flex', gap: 6 }}>
                 <select
                   className="select"
                   style={{ width: 92 }}
@@ -810,6 +820,7 @@ export function App() {
                   <img src={`/api/tile.jpg?t=${tileTick}`} alt="MeetAgent 虚拟摄像头实时状态画面" />
                 </div>
                 <form
+                  key={session.id}
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!speakDraft.trim()) return;
