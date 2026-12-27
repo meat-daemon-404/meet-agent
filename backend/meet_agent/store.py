@@ -64,7 +64,20 @@ class SessionStore:
 
     def list_sessions(self) -> list[dict]:
         items: list[dict] = []
-        for path in sorted(self.sessions_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        unavailable: set[Path] = set()
+
+        def safe_mtime(path: Path) -> float:
+            try:
+                return path.stat().st_mtime
+            except OSError:
+                # A session can disappear or become inaccessible after glob.
+                # Keep the healthy sessions available, just as for unreadable JSON.
+                unavailable.add(path)
+                return float("-inf")
+
+        paths = sorted(self.sessions_dir.glob("*.json"), key=safe_mtime, reverse=True)
+        paths_to_read = (path for path in paths if path not in unavailable) if unavailable else paths
+        for path in paths_to_read:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 items.append(
