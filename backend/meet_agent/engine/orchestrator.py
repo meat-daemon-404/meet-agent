@@ -33,7 +33,12 @@ from ..providers.tts import create_tts_provider
 from ..store import SessionStore
 from ..video.status_tile import LiveStatusTileRenderer, TileState
 from .artifacts import upsert_artifact
-from .memory_graph import apply_memory_ops, promote_idea_to_decision, resolve_open_question
+from .memory_graph import (
+    apply_memory_ops,
+    normalize_action_owner,
+    promote_idea_to_decision,
+    resolve_open_question,
+)
 from .router import route_utterance
 
 
@@ -611,9 +616,7 @@ class MeetingOrchestrator:
         for act in self.session.memory.action_items:
             if act.id == action_id:
                 if owner is not None:
-                    clean_owner = owner.strip()
-                    act.owner = clean_owner or "待认领"
-                    act.needs_owner = act.owner == "待认领"
+                    act.owner, act.needs_owner = normalize_action_owner(owner)
                 if due_date is not None:
                     act.due_date = due_date.strip() or None
                 if completed is not None:
