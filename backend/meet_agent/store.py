@@ -3,9 +3,23 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from .models import MeetingSession
+
+
+def _markdown_table_cell(text: str) -> str:
+    """Keep action values inside one GFM table cell, including multiline text."""
+    def escape(match: re.Match[str]) -> str:
+        slashes, delimiter = match.groups()
+        if delimiter == "|":
+            # Preserve existing escapes; an even run needs one more backslash.
+            return slashes + ("" if len(slashes) % 2 else "\\") + "|"
+        # Keep the displayed line break and avoid escaping the <br> tag.
+        return slashes + ("\\" if len(slashes) % 2 else "") + "<br>"
+
+    return re.sub(r"(?<!\\)(\\*)(\||\r\n|\r|\n)", escape, text)
 
 
 class SessionStore:
@@ -113,9 +127,8 @@ class SessionStore:
             for act in session.memory.action_items:
                 mark = "☑" if act.completed else "☐"
                 owner_str = f"⚠️ {act.owner}（待确认）" if act.needs_owner else act.owner
-                lines.append(
-                    f"| {mark} | {act.task} | {owner_str} | {act.due_date or '-'} | {act.evidence_quote} |"
-                )
+                cells = (mark, act.task, owner_str, act.due_date or "-", act.evidence_quote)
+                lines.append("| " + " | ".join(_markdown_table_cell(cell) for cell in cells) + " |")
         else:
             lines.append("_暂无行动项。_")
 
