@@ -14,9 +14,10 @@ from ..models import ActionItem, DecisionItem, IdeaItem, MemoryGraph, OpenQuesti
 UNASSIGNED_OWNERS = {"", "待认领", "待定", "未指定", "未知", "tbd", "unassigned", "unknown", "none", "null"}
 
 
-def normalize_action_owner(value: str) -> tuple[str, bool]:
+def normalize_action_owner(value: object) -> tuple[str, bool]:
     """Use the same owner placeholder rules for extracted and manually edited actions."""
-    owner = value.strip()
+    # Structured or numeric extraction output is not evidence of a named owner.
+    owner = value.strip() if isinstance(value, str) else ""
     needs_owner = owner.lower() in UNASSIGNED_OWNERS
     return ("待认领" if needs_owner else owner), needs_owner
 
@@ -155,7 +156,7 @@ def apply_memory_ops(
         if not task:
             continue
         norm_task = _norm(task)
-        owner, needs_owner = normalize_action_owner(str(raw.get("owner") or ""))
+        owner, needs_owner = normalize_action_owner(raw.get("owner"))
         due = str(raw.get("due_date") or "").strip() or None
         quote = str(raw.get("evidence_quote") or "").strip()
 

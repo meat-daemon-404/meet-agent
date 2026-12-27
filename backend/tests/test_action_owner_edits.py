@@ -107,7 +107,7 @@ async def test_manual_release_matches_memory_rule_and_can_be_claimed(workspace, 
         orch.unsubscribe(queue)
 
 
-@pytest.mark.parametrize("owner", [" 张三 ", "TBD-team", "unassigned_contact", "Li", "待定组"])
+@pytest.mark.parametrize("owner", [" 张三 ", "TBD-team", "unassigned_contact", "Li", "待定组", "007"])
 async def test_manual_real_name_remains_assigned(workspace, owner):
     client, orch, action_id = workspace
     result = await client.patch(
@@ -155,3 +155,59 @@ async def test_invalid_action_patch_does_not_mutate_saved_session(workspace):
     assert result.status_code == 404
     assert path.read_bytes() == original
     assert (await _snapshot(client, orch)) == before
+
+
+@pytest.mark.parametrize("invalid_owner", [
+    ["Synthetic person"], {"name": "Synthetic person"}, True, 7, 1.5,
+    [{"name": "Synthetic person"}], None, [], {}, False, 0,
+])
+@pytest.mark.parametrize("backfill", [False, True])
+async def test_extracted_non_string_owner_remains_claimable(workspace, invalid_owner, backfill):
+    client, orch, assigned_id = workspace
+    if backfill:
+        result = await client.patch(
+            f"/api/session/actions/{assigned_id}", json={"owner": "待定"},
+        )
+        assert result.status_code == 200
+        task = "Synthetic action"
+    else:
+        task = "Second synthetic action"
+
+    result = await client.post("/api/session/memory", json={"action_items": [{
+        "task": task, "owner": invalid_owner,
+        "due_date": "周五", "evidence_quote": "Synthetic evidence",
+    }]})
+    assert result.status_code == 200
+    state = await _snapshot(client, orch)
+    action = next(a for a in state["memory"]["action_items"] if a["task"] == task)
+    action_id = action["id"]
+    if backfill:
+        assert action_id == assigned_id
+    assert action["owner"] == "待认领" and action["needs_owner"] is True
+    assert action["due_date"] == "周五"
+    assert action["evidence_quote"] == "Synthetic evidence"
+    markdown = (await client.get(f"/api/sessions/{state['id']}/export")).text
+    assert "⚠️ 待认领（待确认）" in markdown
+
+    # A genuine later mention can claim the same action, including a numeric string ID.
+    result = await client.post("/api/session/memory", json={"action_items": [{
+        "task": task, "owner": " 007 ", "evidence_quote": "Synthetic follow-up",
+    }]})
+    assert result.status_code == 200 and result.json()["counts"]["actions"] == 1
+    state = await _snapshot(client, orch)
+    matches = [a for a in state["memory"]["action_items"] if a["task"] == task]
+    assert len(matches) == 1
+    assert matches[0]["id"] == action_id
+    assert matches[0]["owner"] == "007" and matches[0]["needs_owner"] is False
+    assert matches[0]["due_date"] == "周五"
+    assert matches[0]["evidence_quote"] == "Synthetic evidence / Synthetic follow-up"
+
+    # Neither a malformed extraction nor a manual PATCH may replace a confirmed owner.
+    result = await client.post("/api/session/memory", json={"action_items": [{
+        "task": task, "owner": invalid_owner,
+    }]})
+    assert result.status_code == 200 and result.json()["counts"]["actions"] == 0
+    result = await client.patch(f"/api/session/actions/{action_id}", json={"owner": invalid_owner})
+    assert result.status_code == (200 if invalid_owner is None else 422)
+    current = (await _snapshot(client, orch))["memory"]["action_items"]
+    assert next(a for a in current if a["id"] == action_id) == matches[0]
