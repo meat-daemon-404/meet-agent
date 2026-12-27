@@ -22,6 +22,16 @@ def _markdown_table_cell(text: str) -> str:
     return re.sub(r"(?<!\\)(\\*)(\||\r\n|\r|\n)", escape, text)
 
 
+def _markdown_code_fence(text: str) -> str:
+    """Use a fence longer than any potential closing fence in the literal body."""
+    longest = 2
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.strip("`"):
+            longest = max(longest, len(stripped))
+    return "`" * (longest + 1)
+
+
 class SessionStore:
     """Stores meeting sessions locally as human-readable JSON (no raw audio persisted)."""
 
@@ -159,9 +169,10 @@ class SessionStore:
                     lines.append(art.content)
                     lines.append("")
                 if art.mermaid:
-                    lines.append("```mermaid")
+                    fence = _markdown_code_fence(art.mermaid)
+                    lines.append(f"{fence}mermaid")
                     lines.append(art.mermaid)
-                    lines.append("```")
+                    lines.append(fence)
                     lines.append("")
         else:
             lines.append("_暂无会中产物。_")
