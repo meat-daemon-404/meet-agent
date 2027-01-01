@@ -64,7 +64,16 @@ class CliAgentBrain(AgentBrain):
             stderr=asyncio.subprocess.PIPE,
             cwd=str(self.workspace_dir),
         )
-        stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+        try:
+            stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=120.0)
+        except asyncio.TimeoutError as exc:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+            await self.emit_trace("error", title=f"{self.brain_id} 执行超时", content="已终止超时子进程 (120s)")
+            raise TimeoutError(f"{self.brain_id} timed out after 120s") from exc
         raw_out = stdout_b.decode("utf-8", errors="replace").strip()
         if proc.returncode != 0:
             err = stderr_b.decode("utf-8", errors="replace").strip()

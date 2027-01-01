@@ -120,6 +120,7 @@ class AgyMultimodalAsrProvider(AsrProvider):
             "--add-dir",
             str(self.audio_dir),
         ]
+        proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -131,6 +132,13 @@ class AgyMultimodalAsrProvider(AsrProvider):
             if proc.returncode == 0:
                 text = stdout_b.decode("utf-8", errors="replace").strip()
                 return text
+        except asyncio.TimeoutError:
+            if proc is not None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
         except Exception:
             pass
         finally:

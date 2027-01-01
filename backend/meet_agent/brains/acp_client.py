@@ -42,6 +42,7 @@ class AcpAgentBrain(AgentBrain):
         self._proc: asyncio.subprocess.Process | None = None
         self._reader_task: asyncio.Task[None] | None = None
         self._stderr_task: asyncio.Task[None] | None = None
+        self._bg_tasks: set[asyncio.Task[None]] = set()
         self._pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._next_id = 1
         self._turn_lock = asyncio.Lock()
@@ -171,7 +172,9 @@ class AcpAgentBrain(AgentBrain):
 
         # 3. Agent-to-client permission request (`session/request_permission`)
         if method == "session/request_permission" and "id" in msg:
-            asyncio.create_task(self._handle_permission_request(msg["id"], params))
+            task = asyncio.create_task(self._handle_permission_request(msg["id"], params))
+            self._bg_tasks.add(task)
+            task.add_done_callback(self._bg_tasks.discard)
             return
 
         # Unknown server-initiated request -> reply method not found to avoid deadlock
@@ -293,9 +296,12 @@ class AcpAgentBrain(AgentBrain):
 
     async def stop(self) -> None:
         self._running = False
-        for task in (self._reader_task, self._stderr_task):
-            if task:
-                task.cancel()
+        tasks = [t for t in (self._reader_task, self._stderr_task, *list(self._bg_tasks)) if t]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._bg_tasks.clear()
         if self._proc:
             try:
                 if self._proc.stdin and not self._proc.stdin.is_closing():
@@ -304,6 +310,10 @@ class AcpAgentBrain(AgentBrain):
             except Exception:
                 try:
                     self._proc.terminate()
-                except ProcessLookupError:
-                    pass
+                    await asyncio.wait_for(self._proc.wait(), timeout=2.0)
+                except Exception:
+                    try:
+                        self._proc.kill()
+                    except ProcessLookupError:
+                        pass
             self._proc = None

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import io
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -178,7 +179,7 @@ class MuMuAndroidAdapter(MeetingAdapter):
                 "-a",
                 "android.intent.action.VIEW",
                 "-d",
-                deep_link,
+                shlex.quote(deep_link),
             )
             await asyncio.sleep(2.2)
             await asyncio.to_thread(self._tap_join_buttons_if_present)
@@ -283,9 +284,11 @@ class MuMuAndroidAdapter(MeetingAdapter):
             # Tap '发送弹幕' icon (resource-id ivSuperInteractiveChat, bounds [93,1698][163,1768])
             self._adb("shell", "input", "tap", "128", "1733")
             time.sleep(0.5)
-            # Encode text for ADB
-            clean = text.replace("\n", " ").strip()
-            self._adb("shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT", "--es", "msg", clean)
+            # Encode text safely for remote Android /system/bin/sh
+            clean = text.replace("\n", " ").replace("\r", " ").replace("\x00", "").strip()
+            if not clean:
+                return False
+            self._adb("shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT", "--es", "msg", shlex.quote(clean))
             time.sleep(0.2)
             self._adb("shell", "input", "keyevent", "66")  # Enter
             return True

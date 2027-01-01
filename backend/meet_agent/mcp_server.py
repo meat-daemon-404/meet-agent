@@ -44,11 +44,14 @@ def create_embedded_mcp(orchestrator: MeetingOrchestrator) -> MCPServer:
         send_join_notice: bool = True,
     ) -> str:
         """Join a Tencent Meeting (or 'simulator') as a visible AI participant."""
+        valid_adapters = ("tencent-desktop", "mumu-android", "simulator", "voov-web")
+        if adapter not in valid_adapters:
+            raise ValueError(f"Unsupported adapter '{adapter}'. Expected one of: {', '.join(valid_adapters)}.")
         req = JoinSessionRequest(
             meeting_code=meeting_code,
             meeting_title=meeting_title,
             display_name=display_name,
-            adapter=adapter if adapter in ("tencent-desktop", "mumu-android", "simulator", "voov-web") else "mumu-android",  # type: ignore[arg-type]
+            adapter=adapter,  # type: ignore[arg-type]
             brain="demo",  # External MCP caller IS the brain; prevent double-brain loop
             password=password,
             workspace_dir=workspace_dir,

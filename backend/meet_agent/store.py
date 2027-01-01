@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
 from .models import MeetingSession
+
+_SAFE_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,96}$")
 
 
 def _markdown_table_cell(text: str) -> str:
@@ -41,8 +44,12 @@ class SessionStore:
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
 
     def _path_for(self, session_id: str) -> Path:
-        safe = "".join(c for c in session_id if c.isalnum() or c in ("-", "_"))
-        return self.sessions_dir / f"{safe}.json"
+        if not isinstance(session_id, str) or not _SAFE_SESSION_ID_RE.match(session_id):
+            raise ValueError(f"Invalid session_id: {session_id!r}")
+        resolved = (self.sessions_dir / f"{session_id}.json").resolve()
+        if resolved.parent != self.sessions_dir.resolve():
+            raise ValueError(f"Unsafe session_id path: {session_id!r}")
+        return resolved
 
     def save(self, session: MeetingSession) -> Path:
         path = self._path_for(session.id)
@@ -52,11 +59,23 @@ class SessionStore:
         if len(snapshots) > 5:
             for snap in snapshots[:-5]:
                 snap["image_b64"] = None
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        try:
+            tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp_path, path)
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         return path
 
     def load(self, session_id: str) -> MeetingSession | None:
-        path = self._path_for(session_id)
+        try:
+            path = self._path_for(session_id)
+        except ValueError:
+            return None
         if not path.exists():
             return None
         data = json.loads(path.read_text(encoding="utf-8"))

@@ -216,7 +216,10 @@ class MeetingOrchestrator:
             session.status = SessionStatus.ERROR
             session.status_subtitle = f"入会失败：{exc}"
             self._persist_and_sync_tile()
-            await brain.stop()
+            try:
+                await brain.stop()
+            except Exception:
+                pass
             raise
 
         session.status = SessionStatus.IN_MEETING
@@ -248,9 +251,12 @@ class MeetingOrchestrator:
         self.session.status = SessionStatus.LEAVING
         await self._set_visual_state(AgentVisualState.IDLE, f"正在退出会议（{reason}）...")
 
-        for task in self._tasks:
-            task.cancel()
+        tasks = list(self._tasks)
         self._tasks.clear()
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
         # Cancel any unresolved permission futures
         for req_id, fut in list(self._permission_futures.items()):
@@ -492,7 +498,10 @@ class MeetingOrchestrator:
             approved = False
             req.status = "denied"
             req.decided_at = utc_now()
+            self._persist_and_sync_tile()
             await self.broadcast("permission_update", req.model_dump(mode="json"))
+            if self.session and self.session.status == SessionStatus.IN_MEETING:
+                await self._set_visual_state(AgentVisualState.LISTENING, "权限审批已超时，已自动拒绝并恢复监听")
         finally:
             self._permission_futures.pop(req.id, None)
         return approved
@@ -507,6 +516,8 @@ class MeetingOrchestrator:
                 break
         if not target:
             return None
+        if target.status != "pending":
+            return target
         target.status = "approved" if approved else "denied"
         target.decided_at = utc_now()
         fut = self._permission_futures.get(permission_id)
