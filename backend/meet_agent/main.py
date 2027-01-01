@@ -18,8 +18,10 @@ from .audio.devices import inspect_environment
 from .brains.base import discover_local_agents
 from .config import Settings, load_settings
 from .engine.orchestrator import MeetingOrchestrator
+from .exporter import export_session_json, export_session_srt
 from .mcp_server import create_embedded_mcp
 from .models import JoinSessionRequest
+from .policy import MeetingPolicy
 
 
 class TextPayload(BaseModel):
@@ -151,8 +153,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="Session not found")
         return loaded.model_dump(mode="json")
 
-    @app.get("/api/sessions/{session_id}/export", response_class=PlainTextResponse)
-    async def export_session_markdown(session_id: str):
+    @app.get("/api/policy")
+    async def get_policy():
+        return {
+            "policy": orchestrator.policy_engine.policy.model_dump(mode="json"),
+            "events": orchestrator.policy_engine.get_events(),
+        }
+
+    @app.post("/api/policy")
+    async def update_policy(policy: MeetingPolicy):
+        orchestrator.policy_engine.update_policy(policy)
+        return {"ok": True, "policy": orchestrator.policy_engine.policy.model_dump(mode="json")}
+
+    @app.get("/api/sessions/{session_id}/export")
+    async def export_session(session_id: str, format: str = "md"):
         sess = (
             orchestrator.session
             if orchestrator.session and orchestrator.session.id == session_id
@@ -160,7 +174,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         if not sess:
             raise HTTPException(status_code=404, detail="Session not found")
-        return orchestrator.store.export_markdown(sess)
+        fmt = format.strip().lower()
+        if fmt == "md":
+            return PlainTextResponse(orchestrator.store.export_markdown(sess))
+        if fmt == "srt":
+            return Response(
+                content=export_session_srt(sess),
+                media_type="application/x-subrip; charset=utf-8",
+            )
+        if fmt == "json":
+            return export_session_json(sess, policy_events=orchestrator.policy_engine.get_events())
+        raise HTTPException(status_code=400, detail="Unsupported format. Expected md, srt, or json.")
 
     @app.post("/api/session/join")
     async def join_session(req: JoinSessionRequest):

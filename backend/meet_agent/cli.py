@@ -1,15 +1,18 @@
-"""CLI entrypoint for MeetAgent (`meet-agent serve`, `meet-agent doctor`, `meet-agent mcp`)."""
+"""CLI entrypoint for MeetAgent (`meet-agent serve`, `doctor`, `mcp`, `export`)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 
 import uvicorn
 
 from .audio.devices import inspect_environment
 from .config import load_settings
+from .exporter import export_session_files
 from .mcp_server import create_stdio_proxy_mcp
+from .store import SessionStore
 
 
 def main() -> None:
@@ -28,6 +31,11 @@ def main() -> None:
     p_mcp = sub.add_parser("mcp", help="Run MeetAgent stdio MCP bridge pointing to a running daemon")
     p_mcp.add_argument("--daemon-url", default="http://127.0.0.1:8765")
 
+    p_exp = sub.add_parser("export", help="Export a saved meeting session to Markdown, SRT subtitles, and/or JSON archive")
+    p_exp.add_argument("session_id", help="Saved session identifier")
+    p_exp.add_argument("--format", default="all", choices=["md", "srt", "json", "all"])
+    p_exp.add_argument("--out-dir", default="exports", help="Target directory for exported files")
+
     args = parser.parse_args()
     settings = load_settings()
 
@@ -39,6 +47,16 @@ def main() -> None:
     if args.command == "mcp":
         server = create_stdio_proxy_mcp(args.daemon_url)
         server.run(transport="stdio")
+        return
+
+    if args.command == "export":
+        store = SessionStore(settings.data_dir)
+        sess = store.load(args.session_id)
+        if not sess:
+            raise SystemExit(f"Session not found: {args.session_id}")
+        fmts = ("md", "srt", "json") if args.format == "all" else (args.format,)
+        written = export_session_files(sess, Path(args.out_dir), store=store, formats=fmts)
+        print(json.dumps({k: str(v) for k, v in written.items()}, ensure_ascii=False, indent=2))
         return
 
     host = getattr(args, "host", None) or settings.host

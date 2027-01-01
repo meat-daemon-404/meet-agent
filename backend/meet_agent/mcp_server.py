@@ -10,6 +10,7 @@ import httpx
 from mcp.server import MCPServer
 
 from .audio.devices import inspect_environment
+from .exporter import export_session_json, export_session_srt
 from .models import JoinSessionRequest
 
 if TYPE_CHECKING:
@@ -157,6 +158,25 @@ def create_embedded_mcp(orchestrator: MeetingOrchestrator) -> MCPServer:
         """Update the Agent's virtual camera Live Status Tile (`listening`, `thinking`, `building_artifact`, `speaking`, `paused`)."""
         await orchestrator.update_tile_external(visual_state, subtitle)
         return json.dumps({"ok": True, "visual_state": visual_state, "subtitle": subtitle}, ensure_ascii=False)
+
+    @server.tool()
+    async def meeting_export_recap(format: str = "md") -> str:
+        """Export the active meeting recap as Markdown (`md`), SubRip subtitles (`srt`), or structured archive (`json`)."""
+        if not orchestrator.session:
+            return json.dumps({"ok": False, "message": "当前没有进行中的会议。"}, ensure_ascii=False)
+        fmt = format.strip().lower()
+        sess = orchestrator.session
+        if fmt == "md":
+            return orchestrator.store.export_markdown(sess)
+        if fmt == "srt":
+            return export_session_srt(sess)
+        if fmt == "json":
+            return json.dumps(
+                export_session_json(sess, policy_events=orchestrator.policy_engine.get_events()),
+                ensure_ascii=False,
+                indent=2,
+            )
+        raise ValueError(f"Unsupported format '{format}'. Expected md, srt, or json.")
 
     @server.tool()
     async def meeting_leave(reason: str = "外部 Agent 结束参会") -> str:

@@ -1,8 +1,8 @@
 # Meet-Agent (`meet-agent` v0.2.0)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://github.com/meat-daemon-404/meet-agent)
-[![Tests](https://img.shields.io/badge/Pytest-47%2F47_Passing-2ea44f)](https://github.com/meat-daemon-404/meet-agent/tree/main/tests)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://github.com/meat-daemon-404/meet-agent)
+[![CI](https://github.com/meat-daemon-404/meet-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/meat-daemon-404/meet-agent/actions/workflows/ci.yml)
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
@@ -46,6 +46,25 @@ pytest -q
 | **REST API** | `GET /api/session/export/markdown` | Export full Markdown minutes with Executive Summary metrics table |
 | **MCP Tool** | `meeting_get_summary` / `meeting_list_actions` | Query live meeting state from Claude Code / Cursor / DSH |
 | **MCP Tool** | `meeting_resolve_question` | Resolve an open question in the active meeting graph |
+
+## Structured Recap Exporter & Safety Policy (v0.2.0)
+
+- **Multi-Format Recap Exporter (`backend/meet_agent/exporter.py`)**: Export any session atomically (traversal-safe + temp-file `os.replace`) into:
+  - **Markdown (`.md`)** — Executive audit summary, Decisions, Action Items table, Ideas, Open Questions, Artifacts, and full transcript.
+  - **SubRip Subtitles (`.srt`)** — CJK/Latin visual-width wrapped, strictly monotonic non-overlapping cues.
+  - **Structured Archive (`.json`, `meet-agent/0.2`)** — Decisions, Action Items, Ideas, Open Questions, derived **Risks** (unverified decisions, unassigned actions, unresolved questions, denied permissions, blocked policy events), and policy audit trail.
+- **Declarative Meeting Safety Policy (`backend/meet_agent/policy.py`)**: Outbound TTS/chat sliding-window rate limits, credential/secret leak guard (`sk-`, `ghp_`, `AKIA`, PEM private keys, Bearer tokens), custom blocked patterns, overnight quiet-hours muting, global mute toggle, and high-risk tool `force_hitl_tools` enforcement.
+
+```bash
+# Export saved session to Markdown, SRT subtitles, and structured JSON
+meet-agent export <session_id> --format all --out-dir exports
+```
+
+| Interface | Endpoint / Tool | Purpose |
+| :--- | :--- | :--- |
+| **REST API** | `GET /api/sessions/{id}/export?format=md\|srt\|json` | Export session recap in Markdown, SRT, or structured JSON |
+| **REST API** | `GET / POST /api/policy` | Inspect or update active safety policy & blocked event ledger |
+| **MCP Tool** | `meeting_export_recap(format="md\|srt\|json")` | Export active meeting recap directly from any MCP Agent |
 
 ## License
 

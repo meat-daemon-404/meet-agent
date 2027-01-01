@@ -39,6 +39,7 @@ from .memory_graph import (
     promote_idea_to_decision,
     resolve_open_question,
 )
+from ..policy import MeetingPolicyEngine
 from .router import route_utterance
 
 
@@ -48,6 +49,7 @@ class MeetingOrchestrator:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.store = SessionStore(settings.data_dir)
+        self.policy_engine = MeetingPolicyEngine()
         self.tile_renderer = LiveStatusTileRenderer()
         self.session: MeetingSession | None = None
         self.adapter: MeetingAdapter | None = None
@@ -483,6 +485,9 @@ class MeetingOrchestrator:
     async def _on_permission_request(self, req: PermissionRequest) -> bool:
         if not self.session:
             return False
+        policy_check = self.policy_engine.evaluate_tool(req.tool_name)
+        if policy_check.action == "require_hitl" and policy_check.rule not in req.summary:
+            req.summary = f"{req.summary} [{policy_check.rule}]"
         self.session.permissions.append(req)
         loop = asyncio.get_running_loop()
         fut: asyncio.Future[bool] = loop.create_future()
@@ -530,8 +535,24 @@ class MeetingOrchestrator:
     # ── Direct Actions (used by REST API, Web UI, AND External MCP Agents!) ───
 
     async def send_chat(self, text: str) -> ChatMessage:
+        decision = self.policy_engine.evaluate_chat(text)
+        sender_name = self.session.display_name if self.session else self.settings.agent_name
+        if not decision.allowed:
+            await self._on_brain_trace(
+                AgentTraceEvent(
+                    brain_id=self.session.brain_id if self.session else "policy",
+                    kind="error",
+                    title=f"策略拦截聊天发送 ({decision.rule})",
+                    content=decision.reason,
+                )
+            )
+            return ChatMessage(
+                sender=sender_name,
+                text=f"[BLOCKED:{decision.rule}] {decision.reason}",
+                direction="outbound",
+            )
         msg = ChatMessage(
-            sender=self.session.display_name if self.session else self.settings.agent_name,
+            sender=sender_name,
             text=text,
             direction="outbound",
         )
@@ -545,6 +566,17 @@ class MeetingOrchestrator:
 
     async def speak(self, text: str) -> bool:
         if not self.session or not self.adapter:
+            return False
+        decision = self.policy_engine.evaluate_speak(text)
+        if not decision.allowed:
+            await self._on_brain_trace(
+                AgentTraceEvent(
+                    brain_id=self.session.brain_id,
+                    kind="system",
+                    title=f"策略静音/拦截语音 ({decision.rule})",
+                    content=decision.reason,
+                )
+            )
             return False
         prev_state = self.session.visual_state
         await self._set_visual_state(AgentVisualState.SPEAKING, f"正在语音发言：{text[:28]}")
