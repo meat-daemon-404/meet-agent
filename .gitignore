@@ -36,6 +36,9 @@ uidump*.xml
 # Scratch / temporary scripts
 test_*.py
 !backend/tests/**
+**/__pycache__/
+*.py[cod]
+*$py.class
 download_*.py
 get_*.py
 find_*.py

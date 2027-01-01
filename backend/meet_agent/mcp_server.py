@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 from mcp.server import MCPServer
 
+from .analytics import compute_meeting_analytics
 from .audio.devices import inspect_environment
 from .exporter import export_session_json, export_session_srt
 from .models import JoinSessionRequest
@@ -177,6 +178,19 @@ def create_embedded_mcp(orchestrator: MeetingOrchestrator) -> MCPServer:
                 indent=2,
             )
         raise ValueError(f"Unsupported format '{format}'. Expected md, srt, or json.")
+
+    @server.tool()
+    async def meeting_get_analytics(due_soon_days: int = 2, stale_after_days: int = 7) -> str:
+        """Compute speaker talk-ratio, decision guardrail rate, timeline activity, and action-item SLA health."""
+        if not orchestrator.session:
+            return json.dumps({"ok": False, "message": "当前没有进行中的会议。"}, ensure_ascii=False)
+        report = compute_meeting_analytics(
+            orchestrator.session,
+            due_soon_days=due_soon_days,
+            stale_after_days=stale_after_days,
+            policy_events=orchestrator.policy_engine.get_events(),
+        )
+        return json.dumps(report, ensure_ascii=False, indent=2)
 
     @server.tool()
     async def meeting_leave(reason: str = "外部 Agent 结束参会") -> str:

@@ -1,4 +1,4 @@
-# Meet-Agent (`meet-agent` v0.2.0)
+# Meet-Agent (`meet-agent` v0.3.0)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://github.com/meat-daemon-404/meet-agent)
@@ -65,6 +65,27 @@ meet-agent export <session_id> --format all --out-dir exports
 | **REST API** | `GET /api/sessions/{id}/export?format=md\|srt\|json` | Export session recap in Markdown, SRT, or structured JSON |
 | **REST API** | `GET / POST /api/policy` | Inspect or update active safety policy & blocked event ledger |
 | **MCP Tool** | `meeting_export_recap(format="md\|srt\|json")` | Export active meeting recap directly from any MCP Agent |
+
+## Meeting Analytics, Action-Item SLA & JSONL Replay (v0.3.0)
+
+- **Speaker Talk-Ratio & SLA Tracker (`backend/meet_agent/analytics.py`)**: Bilingual CJK/Latin talk-ratio breakdown, balance index, activity timeline buckets, decision guardrail rate, question resolution rate, and action-item SLA health (`healthy` / `at_risk` / `critical`: `completed`, `overdue`, `due_soon`, `on_track`, `unscheduled`, `unassigned`, `stale`).
+- **Event-Log JSONL Export & Deterministic Replay (`backend/meet_agent/replay.py`)**: Chronologically ordered, atomic JSONL event logs (`meet-agent/0.3-events`) supporting deterministic offline replay with optional Decision Guardrail re-verification.
+
+```bash
+# Compute speaker talk-ratio & action-item SLA report
+meet-agent analytics <session_id> --format md --as-of 2027-01-01
+
+# Export session as deterministic JSONL event log and replay it
+meet-agent export-events <session_id> --out exports/session.jsonl
+meet-agent replay exports/session.jsonl --format json --out exports/replayed.json
+```
+
+| Interface | Endpoint / Tool | Purpose |
+| :--- | :--- | :--- |
+| **REST API** | `GET /api/sessions/{id}/analytics` | Speaker talk-ratio, timeline buckets, guardrail & SLA metrics |
+| **REST API** | `GET /api/sessions/{id}/events.jsonl` | Download canonical JSONL event stream |
+| **REST API** | `POST /api/replay` | Replay JSONL text or event list and return reconstructed analytics |
+| **MCP Tool** | `meeting_get_analytics` | Read live speaker balance & action-item SLA health from any MCP Agent |
 
 ## License
 

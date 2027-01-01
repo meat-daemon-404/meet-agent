@@ -17,11 +17,13 @@ from . import __version__
 from .audio.devices import inspect_environment
 from .brains.base import discover_local_agents
 from .config import Settings, load_settings
+from .analytics import compute_meeting_analytics
 from .engine.orchestrator import MeetingOrchestrator
 from .exporter import export_session_json, export_session_srt
 from .mcp_server import create_embedded_mcp
 from .models import JoinSessionRequest
 from .policy import MeetingPolicy
+from .replay import format_event_log_jsonl, parse_event_log_jsonl, replay_event_log, session_to_event_log
 
 
 class TextPayload(BaseModel):
@@ -77,6 +79,13 @@ class UpdateActionPayload(BaseModel):
 class TilePayload(BaseModel):
     visual_state: str = "listening"
     subtitle: str = ""
+
+
+class ReplayPayload(BaseModel):
+    events: list[dict[str, Any]] | None = None
+    jsonl: str | None = None
+    apply_guardrail: bool = True
+    as_of: str | None = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -185,6 +194,80 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if fmt == "json":
             return export_session_json(sess, policy_events=orchestrator.policy_engine.get_events())
         raise HTTPException(status_code=400, detail="Unsupported format. Expected md, srt, or json.")
+
+    @app.get("/api/sessions/{session_id}/analytics")
+    async def session_analytics(
+        session_id: str,
+        due_soon_days: int = 2,
+        stale_after_days: int = 7,
+        as_of: str | None = None,
+    ):
+        sess = (
+            orchestrator.session
+            if orchestrator.session and orchestrator.session.id == session_id
+            else orchestrator.store.load(session_id)
+        )
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if due_soon_days < 0 or stale_after_days < 0:
+            raise HTTPException(status_code=400, detail="SLA day thresholds must be non-negative.")
+        ref_date = None
+        if as_of:
+            try:
+                from datetime import date as _date
+
+                ref_date = _date.fromisoformat(as_of.strip())
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="as_of must be YYYY-MM-DD.") from exc
+        return compute_meeting_analytics(
+            sess,
+            as_of=ref_date,
+            due_soon_days=due_soon_days,
+            stale_after_days=stale_after_days,
+            policy_events=orchestrator.policy_engine.get_events(),
+        )
+
+    @app.get("/api/sessions/{session_id}/events.jsonl")
+    async def session_events_jsonl(session_id: str):
+        sess = (
+            orchestrator.session
+            if orchestrator.session and orchestrator.session.id == session_id
+            else orchestrator.store.load(session_id)
+        )
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        events = session_to_event_log(sess, policy_events=orchestrator.policy_engine.get_events())
+        return Response(
+            content=format_event_log_jsonl(events),
+            media_type="application/x-ndjson; charset=utf-8",
+        )
+
+    @app.post("/api/replay")
+    async def replay_events(payload: ReplayPayload):
+        ref_date = None
+        if payload.as_of:
+            try:
+                from datetime import date as _date
+
+                ref_date = _date.fromisoformat(payload.as_of.strip())
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="as_of must be YYYY-MM-DD.") from exc
+        if payload.jsonl is not None:
+            try:
+                events, parse_warnings = parse_event_log_jsonl(payload.jsonl)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        elif payload.events is not None:
+            events, parse_warnings = payload.events, []
+        else:
+            raise HTTPException(status_code=400, detail="Provide either 'events' or 'jsonl'.")
+        try:
+            result = replay_event_log(events, apply_guardrail=payload.apply_guardrail, as_of=ref_date)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if parse_warnings:
+            result["warnings"].extend(parse_warnings)
+        return result
 
     @app.post("/api/session/join")
     async def join_session(req: JoinSessionRequest):
