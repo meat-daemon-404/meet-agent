@@ -14,6 +14,7 @@ venv/
 node_modules/
 web/dist/
 web/.vite/
+_site/
 *.tsbuildinfo
 
 # Secrets & Local Environments (CRITICAL)

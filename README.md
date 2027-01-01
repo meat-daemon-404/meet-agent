@@ -3,6 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://github.com/meat-daemon-404/meet-agent)
 [![CI](https://github.com/meat-daemon-404/meet-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/meat-daemon-404/meet-agent/actions/workflows/ci.yml)
+[![Live Showcase](https://img.shields.io/badge/Pages-Live%20Showcase-3ecf8e)](https://meat-daemon-404.github.io/meet-agent/)
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 

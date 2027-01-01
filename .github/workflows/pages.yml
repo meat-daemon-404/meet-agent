@@ -1,0 +1,73 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install meet-agent package
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e .
+
+      - name: Build zero-CDN showcase and real sample artifacts
+        run: python scripts/build_pages.py --out-dir _site
+
+      - name: Verify zero external URLs and sample outputs
+        run: |
+          python - <<'PY'
+          import pathlib, re
+          site = pathlib.Path("_site")
+          html = (site / "index.html").read_text(encoding="utf-8")
+          assert not re.search(r"https?://", html, re.I), "External URL found in index.html"
+          for name in [
+              "index.html",
+              "sample-recap.md",
+              "sample-subtitles.srt",
+              "sample-archive.json",
+              "sample-events.jsonl",
+              "sample-analytics.json",
+              "sample-analytics.md",
+              "sample-policy.json",
+              ".nojekyll",
+          ]:
+              p = site / name
+              assert p.exists(), f"Missing {name}"
+          print(f"OK: _site verified ({len(html.encode('utf-8'))} bytes index.html, 0 external URLs)")
+          PY
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
