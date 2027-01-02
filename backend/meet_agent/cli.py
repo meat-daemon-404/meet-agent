@@ -1,4 +1,4 @@
-"""CLI entrypoint for MeetAgent (`meet-agent serve`, `doctor`, `mcp`, `export`, `analytics`, `export-events`, `replay`)."""
+"""CLI entrypoint for MeetAgent (`meet-agent serve`, `doctor`, `mcp`, `export`, `analytics`, `insights`, `export-events`, `replay`)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from .analytics import compute_meeting_analytics, format_analytics_markdown
 from .audio.devices import inspect_environment
 from .config import load_settings
 from .exporter import export_session_files
+from .insights import compute_meeting_insights, format_insights_markdown
 from .mcp_server import create_stdio_proxy_mcp
 from .replay import (
     load_event_log_jsonl,
@@ -50,6 +51,13 @@ def main() -> None:
     p_ana.add_argument("--due-soon-days", type=int, default=2)
     p_ana.add_argument("--stale-after-days", type=int, default=7)
     p_ana.add_argument("--as-of", default=None, help="Reference UTC date YYYY-MM-DD")
+
+    p_ins = sub.add_parser("insights", help="Detect decision contradictions and compute speaker momentum/sentiment timeline")
+    p_ins.add_argument("session_id", help="Saved session identifier")
+    p_ins.add_argument("--format", default="json", choices=["json", "md"])
+    p_ins.add_argument("--no-ideas", action="store_true", help="Compare only finalized decisions (exclude ideas)")
+    p_ins.add_argument("--buckets", type=int, default=5, help="Timeline bucket count (1..24)")
+    p_ins.add_argument("--fail-on-conflict", action="store_true", help="Exit 2 when high-severity contradictions are found")
 
     p_ev = sub.add_parser("export-events", help="Export a saved meeting session as a deterministic JSONL event log")
     p_ev.add_argument("session_id", help="Saved session identifier")
@@ -102,6 +110,24 @@ def main() -> None:
             print(format_analytics_markdown(report))
         else:
             print(json.dumps(report, ensure_ascii=False, indent=2))
+        return
+
+    if args.command == "insights":
+        store = SessionStore(settings.data_dir)
+        sess = store.load(args.session_id)
+        if not sess:
+            raise SystemExit(f"Session not found: {args.session_id}")
+        report = compute_meeting_insights(
+            sess,
+            include_ideas=not args.no_ideas,
+            bucket_count=max(1, min(24, args.buckets)),
+        )
+        if args.format == "md":
+            print(format_insights_markdown(report))
+        else:
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+        if args.fail_on_conflict and report["conflicts"]["high_severity_count"] > 0:
+            raise SystemExit(2)
         return
 
     if args.command == "export-events":

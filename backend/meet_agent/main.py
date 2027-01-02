@@ -20,6 +20,7 @@ from .config import Settings, load_settings
 from .analytics import compute_meeting_analytics
 from .engine.orchestrator import MeetingOrchestrator
 from .exporter import export_session_json, export_session_srt
+from .insights import compute_meeting_insights, format_insights_markdown
 from .mcp_server import create_embedded_mcp
 from .models import JoinSessionRequest
 from .policy import MeetingPolicy
@@ -226,6 +227,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             stale_after_days=stale_after_days,
             policy_events=orchestrator.policy_engine.get_events(),
         )
+
+    @app.get("/api/sessions/{session_id}/insights")
+    async def session_insights(
+        session_id: str,
+        include_ideas: bool = True,
+        bucket_count: int = 5,
+        format: str = "json",
+    ):
+        sess = (
+            orchestrator.session
+            if orchestrator.session and orchestrator.session.id == session_id
+            else orchestrator.store.load(session_id)
+        )
+        if not sess:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if bucket_count < 1 or bucket_count > 24:
+            raise HTTPException(status_code=400, detail="bucket_count must be between 1 and 24.")
+        report = compute_meeting_insights(
+            sess,
+            include_ideas=include_ideas,
+            bucket_count=bucket_count,
+        )
+        fmt = format.strip().lower()
+        if fmt == "json":
+            return report
+        if fmt == "md":
+            return PlainTextResponse(format_insights_markdown(report))
+        raise HTTPException(status_code=400, detail="Unsupported format. Expected json or md.")
 
     @app.get("/api/sessions/{session_id}/events.jsonl")
     async def session_events_jsonl(session_id: str):

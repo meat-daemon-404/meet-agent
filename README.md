@@ -1,4 +1,4 @@
-# Meet-Agent (`meet-agent` v0.3.0)
+# Meet-Agent (`meet-agent` v0.4.0)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://github.com/meat-daemon-404/meet-agent)
@@ -87,6 +87,22 @@ meet-agent replay exports/session.jsonl --format json --out exports/replayed.jso
 | **REST API** | `GET /api/sessions/{id}/events.jsonl` | Download canonical JSONL event stream |
 | **REST API** | `POST /api/replay` | Replay JSONL text or event list and return reconstructed analytics |
 | **MCP Tool** | `meeting_get_analytics` | Read live speaker balance & action-item SLA health from any MCP Agent |
+
+## Decision Conflicts, Sentiment & Momentum Insights (v0.4.0)
+
+- **Decision-Conflict / Contradiction Detector (`backend/meet_agent/insights.py`)**: Detects `polarity` reversals, diverging `numeric`/unit thresholds (e.g., `6/min` vs `20/min`), conflicting `timeline` dates/quarters, exclusive `option` clashes (e.g., `SQLite` vs `PostgreSQL`, `UTC` vs `local`), and `idea_tension` against finalized decisions.
+- **Speaker Momentum & Sentiment Timeline**: Bilingual EN/ZH deterministic sentiment scoring (`-1.0` to `+1.0`, handling negation & `没问题`), rolling sentiment curve, turn-pacing momentum, handoff detection, and per-speaker `rising`/`steady`/`cooling` trends.
+
+```bash
+# Detect decision contradictions & speaker momentum (exits 2 on high-severity conflicts with --fail-on-conflict)
+meet-agent insights <session_id> --format md
+meet-agent insights <session_id> --no-ideas --fail-on-conflict
+```
+
+| Interface | Endpoint / Tool | Purpose |
+| :--- | :--- | :--- |
+| **REST API** | `GET /api/sessions/{id}/insights?format=json\|md` | Decision contradictions + speaker momentum/sentiment timeline |
+| **MCP Tool** | `meeting_get_insights` | Query live contradiction alerts & mood shifts from any MCP Agent |
 
 ## License
 

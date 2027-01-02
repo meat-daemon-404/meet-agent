@@ -132,8 +132,8 @@ def _populate_memory(sess: MeetingSession) -> None:
     )
 
 
-def test_version_is_030():
-    assert __version__ == "0.3.0"
+def test_version_is_040():
+    assert __version__ == "0.4.0"
 
 
 def test_speaker_talk_ratio_and_bilingual_units(tmp_path: Path):
@@ -324,7 +324,7 @@ async def test_api_analytics_events_replay_and_mcp_tool(tmp_path: Path):
     cfg = Settings(data_dir=tmp_path)
     app = create_app(cfg)
     with TestClient(app) as client:
-        assert client.get("/api/health").json()["version"] == "0.3.0"
+        assert client.get("/api/health").json()["version"] == "0.4.0"
         joined = client.post(
             "/api/session/join",
             json={"meeting_code": "111222", "adapter": "simulator", "brain": "demo", "send_join_notice": False},

@@ -12,6 +12,7 @@ from mcp.server import MCPServer
 from .analytics import compute_meeting_analytics
 from .audio.devices import inspect_environment
 from .exporter import export_session_json, export_session_srt
+from .insights import compute_meeting_insights
 from .models import JoinSessionRequest
 
 if TYPE_CHECKING:
@@ -189,6 +190,18 @@ def create_embedded_mcp(orchestrator: MeetingOrchestrator) -> MCPServer:
             due_soon_days=due_soon_days,
             stale_after_days=stale_after_days,
             policy_events=orchestrator.policy_engine.get_events(),
+        )
+        return json.dumps(report, ensure_ascii=False, indent=2)
+
+    @server.tool()
+    async def meeting_get_insights(include_ideas: bool = True, bucket_count: int = 5) -> str:
+        """Detect decision contradictions and compute speaker momentum/sentiment timeline for the active meeting."""
+        if not orchestrator.session:
+            return json.dumps({"ok": False, "message": "当前没有进行中的会议。"}, ensure_ascii=False)
+        report = compute_meeting_insights(
+            orchestrator.session,
+            include_ideas=include_ideas,
+            bucket_count=max(1, min(24, bucket_count)),
         )
         return json.dumps(report, ensure_ascii=False, indent=2)
 

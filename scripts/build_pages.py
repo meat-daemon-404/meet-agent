@@ -26,6 +26,7 @@ from meet_agent import __version__  # noqa: E402
 from meet_agent.analytics import compute_meeting_analytics, format_analytics_markdown  # noqa: E402
 from meet_agent.engine.memory_graph import apply_memory_ops  # noqa: E402
 from meet_agent.exporter import export_session_json, export_session_srt  # noqa: E402
+from meet_agent.insights import compute_meeting_insights, format_insights_markdown  # noqa: E402
 from meet_agent.models import (  # noqa: E402
     Artifact,
     ChatMessage,
@@ -194,6 +195,12 @@ def build_demo_session_and_policy() -> tuple[MeetingSession, MeetingPolicyEngine
                     "evidence_quote": "或许下个季度可以考虑把前端状态流迁移到 WebWorker",
                     "confidence": 0.42,
                 },
+                {
+                    "summary": "Set outbound TTS rate cap at 20 per minute during live demos",
+                    "decided_by": "Alice",
+                    "evidence_quote": "For live demos, let's raise the outbound TTS rate cap to 20 per minute.",
+                    "confidence": 0.86,
+                },
             ],
             "action_items": [
                 {
@@ -241,6 +248,7 @@ def build_demo_session_and_policy() -> tuple[MeetingSession, MeetingPolicyEngine
     # Pin deterministic memory item timestamps for reproducible builds
     sess.memory.decisions[0].evidence_ts = start + timedelta(seconds=18)
     sess.memory.decisions[1].evidence_ts = start + timedelta(minutes=2, seconds=12)
+    sess.memory.decisions[2].evidence_ts = start + timedelta(minutes=11, seconds=10)
     sess.memory.ideas[0].evidence_ts = start + timedelta(minutes=4, seconds=42)
     sess.memory.action_items[0].timestamp = start + timedelta(minutes=7, seconds=15)
     sess.memory.action_items[1].timestamp = start - timedelta(days=9)
@@ -503,6 +511,7 @@ def render_html(payload: dict[str, Any]) -> str:
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="overview" role="tab" data-i18n="tab_overview"></button>
       <button class="tab" data-tab="analytics" role="tab" data-i18n="tab_analytics"></button>
+      <button class="tab" data-tab="insights" role="tab" data-i18n="tab_insights"></button>
       <button class="tab" data-tab="policy" role="tab" data-i18n="tab_policy"></button>
       <button class="tab" data-tab="artifacts" role="tab" data-i18n="tab_artifacts"></button>
       <button class="tab" data-tab="replay" role="tab" data-i18n="tab_replay"></button>
@@ -512,6 +521,7 @@ def render_html(payload: dict[str, Any]) -> str:
 
     <section id="panel-overview" class="panel active"></section>
     <section id="panel-analytics" class="panel"></section>
+    <section id="panel-insights" class="panel"></section>
     <section id="panel-policy" class="panel"></section>
     <section id="panel-artifacts" class="panel"></section>
     <section id="panel-replay" class="panel"></section>
@@ -529,12 +539,15 @@ def render_html(payload: dict[str, Any]) -> str:
         subtitle: "Local-first Meeting Presence Runtime · Decision Guardrail · Analytics · Safety Policy · JSONL Replay",
         tab_overview: "Overview & Guardrail",
         tab_analytics: "Talk-Ratio & SLA",
+        tab_insights: "Conflicts & Momentum",
         tab_policy: "Safety Policy",
         tab_artifacts: "Recap & Downloads",
         tab_replay: "Event-Log Replay",
         kpi_duration: "Meeting Duration",
         kpi_speakers: "Unique Speakers",
         kpi_decisions: "Finalized Decisions",
+        kpi_conflicts: "Conflicts Detected",
+        kpi_mood: "Meeting Mood",
         kpi_guardrail: "Guardrail Intercept",
         kpi_sla: "Action SLA Health",
         kpi_policy: "Policy Blocked",
@@ -545,6 +558,9 @@ def render_html(payload: dict[str, Any]) -> str:
         sec_talk_chart: "Speaker Talk-Ratio (CJK + Latin Units)",
         sec_timeline: "Activity Timeline Buckets",
         sec_sla_table: "Action-Item SLA Breakdown",
+        sec_conflicts: "Decision Contradictions & Conflicts",
+        sec_momentum_chart: "Speaker Momentum & Sentiment Timeline",
+        sec_speaker_trends: "Per-Speaker Sentiment & Handoff Trends",
         sec_policy_cfg: "Active Declarative Policy",
         sec_policy_probes: "Live Policy Engine Evaluation Probes",
         sec_preview: "Artifact Preview",
@@ -562,12 +578,15 @@ def render_html(payload: dict[str, Any]) -> str:
         subtitle: "本地优先会议分身运行时 · 决策护栏 · 发言分析 · 安全策略 · JSONL 确定性回放",
         tab_overview: "总览与决策护栏",
         tab_analytics: "发言占比与 SLA",
+        tab_insights: "冲突检测与动量",
         tab_policy: "安全策略引擎",
         tab_artifacts: "纪要预览与下载",
         tab_replay: "事件流回放",
         kpi_duration: "会议时长",
         kpi_speakers: "独立发言人",
         kpi_decisions: "正式拍板决策",
+        kpi_conflicts: "检测到冲突",
+        kpi_mood: "会议情绪基调",
         kpi_guardrail: "护栏拦截率",
         kpi_sla: "行动项 SLA 健康度",
         kpi_policy: "策略拦截次数",
@@ -578,6 +597,9 @@ def render_html(payload: dict[str, Any]) -> str:
         sec_talk_chart: "发言人占比（中英文混合加权单元）",
         sec_timeline: "会议活跃度时间分桶",
         sec_sla_table: "行动项 SLA 明细",
+        sec_conflicts: "决策矛盾与阈值冲突检测",
+        sec_momentum_chart: "发言动量与情绪趋势时间轴",
+        sec_speaker_trends: "发言人情绪趋势与话轮切换",
         sec_policy_cfg: "当前声明式安全策略",
         sec_policy_probes: "策略引擎实时探针结果",
         sec_preview: "导出产物内容预览",
@@ -615,14 +637,18 @@ def render_html(payload: dict[str, Any]) -> str:
     function renderKpis() {{
       const s = DATA.analytics.summary;
       const sla = DATA.analytics.sla;
+      const cnf = DATA.insights.conflicts;
+      const ov = DATA.insights.momentum.overall;
       const slaClass = sla.sla_health === "critical" ? "err" : (sla.sla_health === "at_risk" ? "warn" : "ok");
+      const cnfClass = cnf.high_severity_count > 0 ? "err" : (cnf.conflict_count > 0 ? "warn" : "ok");
+      const moodClass = ov.dominant_mood === "constructive" ? "ok" : (ov.dominant_mood === "tense" ? "err" : "blue");
       const cards = [
         [t("kpi_duration"), Math.round(DATA.analytics.duration_seconds) + "s", "blue"],
         [t("kpi_speakers"), s.unique_speakers, ""],
         [t("kpi_decisions"), s.decisions, "ok"],
-        [t("kpi_guardrail"), Math.round(s.decision_guardrail_rate * 100) + "%", "warn"],
-        [t("kpi_sla"), sla.sla_health.toUpperCase(), slaClass],
-        [t("kpi_policy"), s.policy_blocked, "err"]
+        [t("kpi_conflicts"), cnf.conflict_count, cnfClass],
+        [t("kpi_mood"), ov.dominant_mood.toUpperCase(), moodClass],
+        [t("kpi_sla"), sla.sla_health.toUpperCase(), slaClass]
       ];
       document.getElementById("kpi-strip").innerHTML = cards.map(([k, v, cls]) =>
         '<div class="card"><div class="k">' + esc(k) + '</div><div class="v ' + cls + '">' + esc(v) + '</div></div>'
@@ -704,6 +730,69 @@ def render_html(payload: dict[str, Any]) -> str:
           '<tbody>' + slaRows + '</tbody></table></div></div>';
     }}
 
+    function renderInsights() {{
+      const c = DATA.insights.conflicts;
+      const m = DATA.insights.momentum;
+      const tl = m.timeline;
+      const W = 560, H = 190, padL = 44, padR = 40, padT = 24, padB = 34;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const xFor = i => tl.length <= 1 ? padL + plotW / 2 : padL + (i / (tl.length - 1)) * plotW;
+      const yMom = v => padT + (1 - Math.max(0, Math.min(1, v))) * plotH;
+      const ySent = v => padT + (1 - (Math.max(-1, Math.min(1, v)) + 1) / 2) * plotH;
+      const momPts = tl.map((p, i) => xFor(i).toFixed(1) + "," + yMom(p.momentum).toFixed(1)).join(" ");
+      const sentPts = tl.map((p, i) => xFor(i).toFixed(1) + "," + ySent(p.rolling_sentiment).toFixed(1)).join(" ");
+      const chartSvg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" role="img" aria-label="Speaker momentum and sentiment timeline">' +
+        '<line x1="' + padL + '" y1="' + ySent(0).toFixed(1) + '" x2="' + (W - padR) + '" y2="' + ySent(0).toFixed(1) + '" stroke="rgba(62,207,142,0.28)" stroke-dasharray="4 4" />' +
+        '<polyline fill="none" stroke="#58a6ff" stroke-width="2.5" points="' + momPts + '" />' +
+        '<polyline fill="none" stroke="#3ecf8e" stroke-width="2.5" points="' + sentPts + '" />' +
+        tl.map((p, i) => {{
+          const cx = xFor(i).toFixed(1);
+          return '<circle cx="' + cx + '" cy="' + yMom(p.momentum).toFixed(1) + '" r="4" fill="#58a6ff"><title>T' + p.seq + ' ' + esc(p.speaker) + ' momentum=' + p.momentum.toFixed(2) + '</title></circle>' +
+            '<circle cx="' + cx + '" cy="' + ySent(p.rolling_sentiment).toFixed(1) + '" r="3.5" fill="#3ecf8e"><title>T' + p.seq + ' rolling_sentiment=' + p.rolling_sentiment.toFixed(2) + '</title></circle>' +
+            '<text x="' + cx + '" y="' + (H - 12) + '" text-anchor="middle" fill="currentColor" opacity="0.65" font-size="10" font-family="ui-monospace,monospace">T' + p.seq + '</text>';
+        }}).join("") +
+        '<text x="' + (padL - 8) + '" y="' + (padT + 4) + '" text-anchor="end" fill="#3ecf8e" font-size="9.5" font-family="ui-monospace,monospace">+1.0</text>' +
+        '<text x="' + (padL - 8) + '" y="' + (ySent(0) + 4).toFixed(1) + '" text-anchor="end" fill="#3ecf8e" opacity="0.8" font-size="9.5" font-family="ui-monospace,monospace">0.0</text>' +
+        '<text x="' + (padL - 8) + '" y="' + (padT + plotH + 4) + '" text-anchor="end" fill="#3ecf8e" opacity="0.7" font-size="9.5" font-family="ui-monospace,monospace">-1.0</text>' +
+        '<text x="' + (W - padR + 8) + '" y="' + (padT + 4) + '" text-anchor="start" fill="#58a6ff" font-size="9.5" font-family="ui-monospace,monospace">1.0</text>' +
+        '<text x="' + (W - padR + 8) + '" y="' + (yMom(0.5) + 4).toFixed(1) + '" text-anchor="start" fill="#58a6ff" opacity="0.8" font-size="9.5" font-family="ui-monospace,monospace">0.5</text>' +
+        '<text x="' + (W - padR + 8) + '" y="' + (padT + plotH + 4) + '" text-anchor="start" fill="#58a6ff" opacity="0.7" font-size="9.5" font-family="ui-monospace,monospace">0.0</text>' +
+        '<rect x="' + (W - 252) + '" y="5" width="10" height="3" fill="#3ecf8e" /><text x="' + (W - 238) + '" y="10" fill="currentColor" font-size="9.5" font-family="ui-monospace,monospace">Sentiment (L)</text>' +
+        '<rect x="' + (W - 140) + '" y="5" width="10" height="3" fill="#58a6ff" /><text x="' + (W - 126) + '" y="10" fill="currentColor" font-size="9.5" font-family="ui-monospace,monospace">Momentum (R)</text>' +
+        '</svg>';
+
+      const cnfRows = c.conflicts.length
+        ? c.conflicts.map(item =>
+            '<tr><td><code>' + esc(item.id) + '</code></td>' +
+            '<td><span class="badge ' + (item.severity === "high" ? "b-err" : "b-warn") + '">' + esc(item.severity.toUpperCase()) + '</span></td>' +
+            '<td><code>' + esc(item.kind) + '</code></td>' +
+            '<td>' + esc(item.detail) + '<div class="meta" style="color:var(--muted);font-size:11px;margin-top:3px">' + esc(item.resolution_hint) + '</div></td>' +
+            '<td>' + esc(item.item_a_summary) + '</td>' +
+            '<td>' + esc(item.item_b_summary) + '</td></tr>'
+          ).join("")
+        : '<tr><td colspan="6" style="text-align:center;color:var(--muted)">No decision contradictions detected.</td></tr>';
+
+      const spRows = m.per_speaker.map(sp => {{
+        const trCls = sp.sentiment_trend === "rising" ? "b-ok" : (sp.sentiment_trend === "cooling" ? "b-err" : "b-info");
+        return '<tr><td><strong>' + esc(sp.speaker) + '</strong></td>' +
+          '<td class="num">' + sp.segments + '</td>' +
+          '<td class="num">' + (sp.avg_sentiment >= 0 ? "+" : "") + sp.avg_sentiment.toFixed(2) + '</td>' +
+          '<td><span class="badge ' + trCls + '">' + esc(sp.sentiment_trend) + '</span></td>' +
+          '<td class="num">' + sp.positive_count + '/' + sp.negative_count + '</td>' +
+          '<td class="num">' + sp.question_count + '</td>' +
+          '<td class="num">' + sp.handoffs_received + '</td></tr>';
+      }}).join("");
+
+      document.getElementById("panel-insights").innerHTML =
+        '<div class="card" style="margin-bottom:14px"><h2>' + esc(t("sec_conflicts")) + ' <span class="badge ' + (c.high_severity_count > 0 ? "b-err" : (c.conflict_count > 0 ? "b-warn" : "b-ok")) + '" style="margin-left:8px">' + esc(c.status.toUpperCase()) + '</span></h2>' +
+          '<div class="table-wrap"><table><thead><tr><th>ID</th><th>Sev</th><th>Kind</th><th>Detail &amp; Hint</th><th>Item A</th><th>Item B</th></tr></thead><tbody>' + cnfRows + '</tbody></table></div></div>' +
+        '<div class="grid-2">' +
+          '<div class="card"><h2>' + esc(t("sec_momentum_chart")) + '</h2>' + chartSvg + '</div>' +
+          '<div class="card"><h2>' + esc(t("sec_speaker_trends")) + '</h2>' +
+            '<div class="table-wrap"><table><thead><tr><th>Speaker</th><th class="num">Turns</th><th class="num">Sent</th><th>Trend</th><th class="num">+/-</th><th class="num">Q</th><th class="num">HO</th></tr></thead><tbody>' + spRows + '</tbody></table></div></div>' +
+        '</div>';
+    }}
+
     function renderPolicy() {{
       const rows = DATA.policyProbes.map(p =>
         '<tr><td><code>' + esc(p.channel) + '</code></td><td>' + esc(p.input) + '</td>' +
@@ -724,7 +813,8 @@ def render_html(payload: dict[str, Any]) -> str:
         ["srt", "sample-subtitles.srt"],
         ["json", "sample-archive.json"],
         ["jsonl", "sample-events.jsonl"],
-        ["analytics", "sample-analytics.md"]
+        ["analytics", "sample-analytics.md"],
+        ["insights", "sample-insights.md"]
       ];
       const btns = opts.map(([k, lbl]) =>
         '<button type="button" class="btn" data-prev="' + k + '" style="' + (activePreview === k ? "border-color:var(--accent);color:var(--accent)" : "") + '">' + esc(lbl) + '</button>'
@@ -767,6 +857,7 @@ def render_html(payload: dict[str, Any]) -> str:
       renderKpis();
       renderOverview();
       renderAnalytics();
+      renderInsights();
       renderPolicy();
       renderArtifacts();
       renderReplay();
@@ -819,6 +910,9 @@ def build_site(out_dir: Path) -> dict[str, Any]:
     analytics = compute_meeting_analytics(sess, as_of=AS_OF_DATE, policy_events=policy_events)
     analytics_json_text = json.dumps(analytics, ensure_ascii=False, indent=2) + "\n"
     analytics_md_text = format_analytics_markdown(analytics)
+    insights = compute_meeting_insights(sess, include_ideas=True, bucket_count=5)
+    insights_json_text = json.dumps(insights, ensure_ascii=False, indent=2) + "\n"
+    insights_md_text = format_insights_markdown(insights)
     policy_text = json.dumps(engine.policy.model_dump(mode="json"), ensure_ascii=False, indent=2) + "\n"
 
     artifact_specs = [
@@ -828,6 +922,8 @@ def build_site(out_dir: Path) -> dict[str, Any]:
         ("sample-events.jsonl", "Event Log (.jsonl)", jsonl_text),
         ("sample-analytics.json", "Analytics (.json)", analytics_json_text),
         ("sample-analytics.md", "Analytics (.md)", analytics_md_text),
+        ("sample-insights.json", "Insights (.json)", insights_json_text),
+        ("sample-insights.md", "Insights (.md)", insights_md_text),
         ("sample-policy.json", "Policy (.json)", policy_text),
     ]
     downloads = []
@@ -841,6 +937,7 @@ def build_site(out_dir: Path) -> dict[str, Any]:
         "generatedAsOf": AS_OF_DATE.isoformat(),
         "archive": archive,
         "analytics": analytics,
+        "insights": insights,
         "policy": engine.policy.model_dump(mode="json"),
         "policyProbes": probes,
         "events": events,
@@ -856,6 +953,7 @@ def build_site(out_dir: Path) -> dict[str, Any]:
             "json": archive_text,
             "jsonl": jsonl_text,
             "analytics": analytics_md_text,
+            "insights": insights_md_text,
         },
     }
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "meet-agent"
-version = "0.3.0"
+version = "0.4.0"
 description = "Universal Meeting Presence & Body Runtime — connect Antigravity, OpenCode, Claude Code, Codex, and any ACP/MCP Agent as a visible participant in Tencent Meeting."
 readme = "README.md"
 license = "MIT"

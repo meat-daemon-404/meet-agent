@@ -52,6 +52,8 @@ jobs:
               "sample-events.jsonl",
               "sample-analytics.json",
               "sample-analytics.md",
+              "sample-insights.json",
+              "sample-insights.md",
               "sample-policy.json",
               ".nojekyll",
           ]:
